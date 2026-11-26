@@ -135,7 +135,7 @@ are retried with single-line or single-character segmentation. The number retry
 reads each glyph resized to a fixed height (`NUMBER_RETRY_HEIGHT`, 18 px), not
 the enlarged one: at three times its printed size (57 px) a single `6` or `9`
 standing alone returned no text at all. A target height keeps this independent
-of the plan's resolution. `--retry-height 0` reproduces the first run.
+of the plan's resolution. `--retry-height 0` retries numbers on the enlarged tile, as the first run did.
 
 The plan's digit height is measured and saved as
 `parameters.number_retry.plan_glyph_height_px`. Copies of the two plans resized
@@ -148,15 +148,32 @@ stderr; its numbers are still written and need a full check. Resized copies are
 not real scans, so the limit is a lower bound on caution, not a guarantee above
 it.
 
-Row `I` is still unread; Theatre 2 also has unresolved
-O/R row markers and orchestra-pit labels. Full-page OCR merges neighboring digits
-into long strings. Its valid BOX labels can still locate the two side columns.
+Row letters (16 px on these plans) are retried twice: on the enlarged tile, then
+at `LETTER_RETRY_HEIGHT` (18 px). The second retry reads Theatre 2's last row
+`R`, which returned nothing enlarged; it comes second because `C`, `F`, `M` and
+`P` lost confidence when read only at the smaller size. `--letter-retry-height
+0` turns it off. OCR still returns nothing for `I` and no single letter for
+`O`. Orchestra-pit (`OP`) cells have no zone logic and stay unresolved.
+Full-page OCR merges neighboring digits into long strings. Its valid BOX labels
+can still locate the two side columns.
 
-Row assignment requires two agreeing OCR row markers. BOX assignment follows a
+Row assignment requires two agreeing row markers. A marker line that OCR did not
+read is named only when the lines directly above and below it were read on both
+sides, are two letters apart (`H ? J`), and sit within one row pitch: the middle
+letter is then the only one that fits. A first or last row, two unread rows in a
+run, and a row across a section gap stay unread. Such seats carry
+`row_source: inferred_between_rows` (`ocr` otherwise), the marker keeps its OCR
+text beside `inferred_text`, the overlay draws them in teal, and the summary
+counts them as `identities_with_inferred_row`. `--no-row-inference` turns the
+rule off; with both row options off the output matches the earlier runs. On the
+two plans the rule names rows `I` and `O` (55 seats), all in agreement with the
+full model reading. It is not checked on a plan that skips letters or restarts
+them in another section.
+
+BOX assignment follows a
 contiguous vertical column and stops at a large gap: an early prototype incorrectly
 extended BOX columns into the second floor; a regression test now covers this.
-Low-confidence OCR, conflicting rows and duplicate identities abstain. No row
-name is filled from alphabetic order. A gap is only a review hint: aisles and
+Low-confidence OCR, conflicting rows and duplicate identities abstain. A gap is only a review hint: aisles and
 deliberately removed seats can look like missing detections. No gap candidates
 were found with the current conservative one-cell-gap thresholds; that is not
 evidence of perfect detection recall.

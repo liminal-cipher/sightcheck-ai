@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from PIL import Image, ImageDraw
 from image_baseline import (MIN_NUMBER_GLYPH_HEIGHT, assign_identity, bound_box_zones, detect_shapes,
-                            gap_candidates, glyph_warnings, make_mosaics)
+                            gap_candidates, glyph_warnings, infer_rows_between, make_mosaics)
 
 
 def ink_size(image, tile):
@@ -72,10 +72,68 @@ class MosaicTests(unittest.TestCase):
         self.assertEqual(warning['code'],'number_glyphs_below_verified_height')
         self.assertEqual(warning['plan_glyph_height_px'],MIN_NUMBER_GLYPH_HEIGHT-1)
 
-    def test_row_letter_mosaic_has_no_retry_image(self):
+    def test_row_letter_mosaic_without_retry_height_has_no_retry_image(self):
         with tempfile.TemporaryDirectory() as folder:
             jobs,_ = make_mosaics(self.image,self.boxes,'letters',Path(folder))
             self.assertNotIn('retry_image',jobs[0])
+            self.assertNotIn('retry_order',jobs[0])
+
+    def test_retry_order_is_passed_to_the_ocr_job(self):
+        with tempfile.TemporaryDirectory() as folder:
+            numbers,_ = make_mosaics(self.image,self.boxes,'numbers',Path(folder),20)
+            letters,_ = make_mosaics(self.image,self.boxes,'letters',Path(folder),20,('enlarged','resized'))
+            self.assertEqual(numbers[0]['retry_order'],['resized'])
+            self.assertEqual(letters[0]['retry_order'],['enlarged','resized'])
+
+
+def markers(*lines):
+    """Two markers per line: (y, text, confidence) -> row-marker records at x 10 and 400."""
+    return [{'text':text,'confidence':confidence,'center_px':[x,y]} for y,text,confidence in lines for x in (10,400)]
+
+
+class RowInferenceTests(unittest.TestCase):
+    def inferred(self, rows):
+        return [row.get('inferred_text') for row in infer_rows_between(rows,30)]
+
+    def test_unread_line_between_two_read_lines_is_named(self):
+        rows = markers((100,'H',92),(140,'',0),(180,'J',96))
+        self.assertEqual(self.inferred(rows),[None,None,'I','I',None,None])
+        self.assertEqual(rows[2]['text'],'')
+        seat = assign_identity([200,125,30,30],7,rows,[],30)
+        self.assertEqual((seat['seat_id'],seat['row_source']),('main:I-7','inferred_between_rows'))
+        read = assign_identity([200,85,30,30],7,rows,[],30)
+        self.assertEqual((read['seat_id'],read['row_source']),('main:H-7','ocr'))
+
+    def test_low_confidence_text_does_not_override_the_order(self):
+        rows = markers((100,'N',91),(140,'GC',35),(180,'P',71))
+        self.assertEqual(self.inferred(rows)[2:4],['O','O'])
+
+    def test_descending_rows_are_named_too(self):
+        self.assertEqual(self.inferred(markers((100,'J',96),(140,'',0),(180,'H',92)))[2:4],['I','I'])
+
+    def test_last_row_stays_unread(self):
+        rows = markers((100,'P',71),(140,'Q',93),(180,'',0))
+        self.assertEqual(set(self.inferred(rows)),{None})
+        self.assertIsNone(assign_identity([200,165,30,30],7,rows,[],30)['seat_id'])
+
+    def test_two_unread_rows_in_a_run_stay_unread(self):
+        self.assertEqual(set(self.inferred(markers((100,'H',92),(140,'',0),(180,'',0),(220,'K',91)))),{None})
+
+    def test_neighbors_must_be_two_letters_apart(self):
+        self.assertEqual(set(self.inferred(markers((100,'H',92),(140,'',0),(180,'K',91)))),{None})
+
+    def test_line_across_a_section_gap_stays_unread(self):
+        self.assertEqual(set(self.inferred(markers((100,'H',92),(140,'',0),(400,'J',96)))),{None})
+
+    def test_neighbor_read_on_one_side_only_does_not_count(self):
+        rows = markers((100,'H',92),(140,'',0),(180,'J',96))
+        rows[5]['confidence'] = 40
+        self.assertEqual(set(self.inferred(rows)),{None})
+
+    def test_confident_different_letter_blocks_the_inference(self):
+        rows = markers((100,'H',92),(140,'',0),(180,'J',96))
+        rows[2].update(text='T',confidence=80)
+        self.assertEqual(set(self.inferred(rows)),{None})
 
 
 class ImageTests(unittest.TestCase):

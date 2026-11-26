@@ -26,6 +26,12 @@ NUMBER_RETRY_HEIGHT = 18
 # seven copies resized to 0.5-0.9 times (10-17 px), five returned wrong numbers at an accepted
 # confidence (1 to 20 cells each), so a smaller plan gets a warning, not a silent result.
 MIN_NUMBER_GLYPH_HEIGHT = 18
+# Glyph height in pixels for the second row-letter retry. Row letters are printed 16 px tall. The
+# retry on the enlarged tile (48 px) returned nothing for R; resized to 10-22 px, R read at
+# confidence 88-91 and returned nothing from 24 px. The enlarged tile is still tried first: resized
+# alone, C, F, M and P fell below the accepted confidence at some heights.
+LETTER_RETRY_HEIGHT = 18
+LETTER_RETRY_ORDER = ('enlarged','resized')
 
 
 def write_json(path, value):
@@ -66,7 +72,7 @@ def ink_height(crop):
     return int(rows[-1]-rows[0]+1) if rows.size else 0
 
 
-def make_mosaics(rgb, boxes, kind, destination, retry_height=None):
+def make_mosaics(rgb, boxes, kind, destination, retry_height=None, retry_order=('resized',)):
     """Isolate white-on-gray digits from boxes; preserve row-letter polarity.
 
     The first OCR pass reads every glyph enlarged MOSAIC_SCALE times. With
@@ -74,7 +80,8 @@ def make_mosaics(rgb, boxes, kind, destination, retry_height=None):
     plan's median glyph is retry_height pixels tall, for the per-tile retry: the
     LSTM engine returns nothing for a large glyph that stands alone, most often
     6 and 9. A target height, not a fixed factor, keeps the retry independent of
-    the plan's resolution.
+    the plan's resolution. retry_order lists the tiles the retry reads in turn,
+    'enlarged' or 'resized', until one is accepted.
     """
     jobs, mappings = [], []
     tile, columns, chunk = 160, 10, 100
@@ -120,7 +127,7 @@ def make_mosaics(rgb, boxes, kind, destination, retry_height=None):
         if retry is not None:
             retry_path = destination/f'{kind}-{start:04}-retry.png'
             retry.save(retry_path)
-            job.update(retry_image=str(retry_path),retry_scale=round(retry_scale,4))
+            job.update(retry_image=str(retry_path),retry_scale=round(retry_scale,4),retry_order=list(retry_order))
         jobs.append(job)
         mappings.append((output_path,mapping))
     return jobs,mappings
@@ -150,22 +157,72 @@ def read_mosaics(mappings):
     return found
 
 
+def read_letter(marker):
+    """The row letter OCR returned for a marker at the accepted confidence, else None."""
+    return marker['text'] if marker['confidence']>=60 and re.fullmatch('[A-Z]',marker['text']) else None
+
+
+def marker_lines(rows, size):
+    """Group row markers that share a horizontal line, top to bottom."""
+    lines = []
+    for marker in sorted(rows,key=lambda r:r['center_px'][1]):
+        if lines and abs(lines[-1][0]['center_px'][1]-marker['center_px'][1])<size*.4:
+            lines[-1].append(marker)
+        else:
+            lines.append([marker])
+    return lines
+
+
+def infer_rows_between(rows, size):
+    """Name an unread marker line only when the lines directly above and below it were read.
+
+    The line must have a marker on two sides, sit within one row pitch of both
+    neighbors, and those neighbors must be two letters apart (H ? J). A first or
+    last row, two unread rows in a run, and a line across a section gap stay
+    unread. The inferred letter is stored apart from the OCR text.
+    """
+    def line_letter(line):
+        letters = [read_letter(marker) for marker in line]
+        return letters[0] if len(line)>=2 and None not in letters and len(set(letters))==1 else None
+    def height(line):
+        return sum(marker['center_px'][1] for marker in line)/len(line)
+    lines = marker_lines(rows,size)
+    for above,line,below in zip(lines,lines[1:],lines[2:]):
+        first,last = line_letter(above),line_letter(below)
+        if not first or not last or abs(ord(last)-ord(first))!=2 or len(line)<2:
+            continue
+        if height(line)-height(above)>size*1.8 or height(below)-height(line)>size*1.8:
+            continue
+        letter = chr((ord(first)+ord(last))//2)
+        if all(read_letter(marker) in (None,letter) for marker in line):
+            for marker in line:
+                if read_letter(marker) is None:
+                    marker['inferred_text'] = letter
+    return rows
+
+
 def assign_identity(box, number, rows, zones, size):
-    """Do not infer row names from row order or missing OCR characters."""
+    """Take a row name from two agreeing markers; never from row order alone.
+
+    A marker counts when OCR read its letter or infer_rows_between named it; the
+    second case is reported as row_source 'inferred_between_rows'.
+    """
     x,y,w,h = box
     cx,cy = x+w/2,y+h/2
     box_zones = [z for z in zones if z['text'].startswith('BOX') and z.get('region_px') and
                  z['region_px'][0]<=cx<=z['region_px'][2] and z['region_px'][1]<=cy<=z['region_px'][3]]
     if len(box_zones)==1:
         return {'block':box_zones[0]['text'],'row':None,'number':number,
-                'seat_id':f"{box_zones[0]['text']}:{number}", 'reason':None}
-    letters = {r['text'] for r in rows if abs(cy-r['center_px'][1])<size*.55 and r['confidence']>=60
-               and re.fullmatch('[A-Z]',r['text'])}
+                'seat_id':f"{box_zones[0]['text']}:{number}", 'reason':None,'row_source':None}
+    near = [(read_letter(r),r.get('inferred_text')) for r in rows if abs(cy-r['center_px'][1])<size*.55]
+    near = [(read or inferred,read is None) for read,inferred in near if read or inferred]
+    letters = {letter for letter,_ in near}
     # A single row marker could label a nearby unrelated zone: require two sides.
-    if len(letters)==1 and sum(abs(cy-r['center_px'][1])<size*.55 and r['text'] in letters and r['confidence']>=60 for r in rows)>=2:
+    if len(letters)==1 and len(near)>=2:
         letter = next(iter(letters))
-        return {'block':'main','row':letter,'number':number,'seat_id':f'main:{letter}-{number}','reason':None}
-    return {'block':None,'row':None,'number':number,'seat_id':None,
+        return {'block':'main','row':letter,'number':number,'seat_id':f'main:{letter}-{number}','reason':None,
+                'row_source':'inferred_between_rows' if any(inferred for _,inferred in near) else 'ocr'}
+    return {'block':None,'row':None,'number':number,'seat_id':None,'row_source':None,
             'reason':'conflicting_row_labels' if len(letters)>1 else 'row_or_zone_unresolved'}
 
 
@@ -211,7 +268,8 @@ def gap_candidates(seats, size):
     return gaps
 
 
-def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT):
+def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT, letter_retry_height=LETTER_RETRY_HEIGHT,
+        infer_rows=True):
     destination = destination.resolve(); destination.mkdir(parents=True,exist_ok=True)
     with Image.open(source) as image:
         metadata = {'format':image.format,'source_mode':image.mode,'size_px':list(image.size),
@@ -227,7 +285,11 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT):
     warnings = glyph_warnings(glyph_height)
     parameters['number_retry'] = {'target_glyph_height_px':retry_height or None,'scale':retry_scale,
                                   'plan_glyph_height_px':glyph_height}
-    row_jobs,row_maps = make_mosaics(rgb,row_boxes,'letters',destination)
+    row_jobs,row_maps = make_mosaics(rgb,row_boxes,'letters',destination,letter_retry_height,LETTER_RETRY_ORDER)
+    parameters['row_letters'] = {'retry_target_glyph_height_px':letter_retry_height or None,
+                                 'retry_order':list(LETTER_RETRY_ORDER) if letter_retry_height else ['enlarged'],
+                                 'plan_glyph_height_px':row_jobs[0]['glyph_height_px'] if row_jobs else None,
+                                 'infer_between_read_rows':bool(infer_rows)}
     jobs.extend(row_jobs)
     jobs.append({'image':str(destination/'rgb.png'),'output':str(destination/'page-ocr.json'),'kind':'page'})
     write_json(destination/'ocr-jobs.json',jobs)
@@ -240,12 +302,14 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT):
              for w in page_words if re.fullmatch(r'BOX-?\d+|OP',w['text']) and w['confidence']>=60]
     seats = []
     size = parameters.get('modal_cell_size_px',1)
+    if infer_rows:
+        infer_rows_between(rows,size)
     bound_box_zones(zones,boxes,size)
     for i,box in enumerate(boxes):
         x,y,w,h = box; ocr = numbers[i]
         valid = re.fullmatch(r'\d{1,3}',ocr['text']) and ocr['confidence']>=60 and ocr['word_count']==1
         identity = assign_identity(box,int(ocr['text']),rows,zones,size) if valid else {
-            'block':None,'row':None,'number':None,'seat_id':None,'reason':'number_ocr_uncertain'}
+            'block':None,'row':None,'number':None,'seat_id':None,'reason':'number_ocr_uncertain','row_source':None}
         seats.append({'candidate_id':f'shape-{i:04}', 'kind':'regular_seat_shape_candidate',
                       'bbox_px':[x,y,x+w,y+h],'center_px':[x+w/2,y+h/2], 'ocr':ocr,
                       **identity,'review_status':'unreviewed'})
@@ -265,7 +329,8 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT):
     gaps = gap_candidates(seats,size)
     overlay = rgb.copy(); draw = ImageDraw.Draw(overlay)
     for seat in seats:
-        color = '#d500f9' if seat['reason']=='duplicate_identity' else '#00aa44' if seat['seat_id'] else '#e33b00'
+        color = ('#d500f9' if seat['reason']=='duplicate_identity' else '#e33b00' if not seat['seat_id'] else
+                 '#00a3a3' if seat['row_source']=='inferred_between_rows' else '#00aa44')
         draw.rectangle(seat['bbox_px'],outline=color,width=2)
     for region in accessibility:
         draw.rectangle(region['bbox_px'],outline='#0077ff',width=4)
@@ -273,10 +338,10 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT):
         x,y = gap['center_px']; draw.ellipse((x-12,y-12,x+12,y+12),outline='#ff9900',width=3)
     overlay.save(destination/'overlay.png')
     with (destination/'seats.csv').open('w',newline='',encoding='utf-8') as stream:
-        writer = csv.DictWriter(stream,fieldnames=['candidate_id','seat_id','block','row','number','x_px','y_px','ocr_text','confidence','reason'])
+        writer = csv.DictWriter(stream,fieldnames=['candidate_id','seat_id','block','row','number','x_px','y_px','ocr_text','confidence','reason','row_source'])
         writer.writeheader()
         for s in seats:
-            writer.writerow({**{k:s[k] for k in ['candidate_id','seat_id','block','row','number','reason']},
+            writer.writerow({**{k:s[k] for k in ['candidate_id','seat_id','block','row','number','reason','row_source']},
                              'x_px':s['center_px'][0],'y_px':s['center_px'][1],
                              'ocr_text':s['ocr']['text'],'confidence':s['ocr']['confidence']})
     result = {'source_filename':source.name,**metadata,'parameters':parameters,
@@ -285,6 +350,8 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT):
               'gap_candidates':gaps,'summary':{'shape_candidates':len(seats),
               'number_ocr_accepted':sum(s['number'] is not None for s in seats),
               'identity_candidates':sum(s['seat_id'] is not None for s in seats),
+              'identities_with_inferred_row':sum(s['seat_id'] is not None and s['row_source']=='inferred_between_rows'
+                                                 for s in seats),
               'unmatched':sum(s['seat_id'] is None for s in seats),'duplicate_ids':sorted(duplicates),
               'blue_regions':len(accessibility),'gap_candidates':len(gaps),
               'reasons':dict(Counter(s['reason'] for s in seats if s['reason'])),'warnings':warnings,
@@ -298,9 +365,15 @@ if __name__ == '__main__':
     parser.add_argument('image',type=Path); parser.add_argument('--output-dir',type=Path,required=True)
     parser.add_argument('--retry-height',type=float,default=NUMBER_RETRY_HEIGHT,
                         help='Glyph height in pixels for the per-tile number retry; 0 retries on the enlarged '
-                             'mosaic and reproduces the first run')
+                             'mosaic, as the first run did')
+    parser.add_argument('--letter-retry-height',type=float,default=LETTER_RETRY_HEIGHT,
+                        help='Glyph height in pixels for the second row-letter retry; 0 retries only on the '
+                             'enlarged mosaic')
+    parser.add_argument('--no-row-inference',action='store_true',
+                        help='Leave a row unread even when the rows directly above and below it were read')
     args = parser.parse_args()
-    summary = run(args.image,args.output_dir,args.retry_height)['summary']
+    summary = run(args.image,args.output_dir,args.retry_height,args.letter_retry_height,
+                  not args.no_row_inference)['summary']
     for warning in summary['warnings']:
         print(f"WARNING: {warning['message']}",file=sys.stderr)
     print(json.dumps(summary))
