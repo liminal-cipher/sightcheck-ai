@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 import cv2
 import numpy as np
@@ -20,6 +21,11 @@ MOSAIC_SCALE = 3
 # numbers at 12 to 22 px, lost every lone 4 from 24 px, and misread one number at 10 px. On copies
 # of the plans resized 1.5 and 2 times, 16 and 20 px read all 750 and 12 px misread some.
 NUMBER_RETRY_HEIGHT = 18
+# Smallest printed digit height, in pixels, at which the numbers were read without error. Copies of
+# the Theatre 2 and 3 plans resized to 0.95-3 times (digits 18-57 px) read all 750 numbers. Of
+# seven copies resized to 0.5-0.9 times (10-17 px), five returned wrong numbers at an accepted
+# confidence (1 to 20 cells each), so a smaller plan gets a warning, not a silent result.
+MIN_NUMBER_GLYPH_HEIGHT = 18
 
 
 def write_json(path, value):
@@ -84,7 +90,8 @@ def make_mosaics(rgb, boxes, kind, destination, retry_height=None):
         crop.thumbnail((tile-40,tile-40))
         crops.append(crop)
     heights = [height for height in map(ink_height,crops) if height]
-    retry_scale = retry_height/float(np.median(heights)) if retry_height and heights else None
+    glyph_height = float(np.median(heights)) if heights else None
+    retry_scale = retry_height/glyph_height if retry_height and heights else None
     if retry_scale:
         margin = max(8,round(retry_height*.6))
         retry_tile = math.ceil(max(max(crop.size) for crop in crops)*retry_scale)+2*margin
@@ -108,7 +115,8 @@ def make_mosaics(rgb, boxes, kind, destination, retry_height=None):
         image_path = destination/f'{kind}-{start:04}.png'
         output_path = destination/f'{kind}-{start:04}.json'
         canvas.save(image_path)
-        job = {'image':str(image_path),'output':str(output_path),'kind':kind,'tiles':mapping}
+        job = {'image':str(image_path),'output':str(output_path),'kind':kind,'tiles':mapping,
+               'glyph_height_px':glyph_height}
         if retry is not None:
             retry_path = destination/f'{kind}-{start:04}-retry.png'
             retry.save(retry_path)
@@ -116,6 +124,16 @@ def make_mosaics(rgb, boxes, kind, destination, retry_height=None):
         jobs.append(job)
         mappings.append((output_path,mapping))
     return jobs,mappings
+
+
+def glyph_warnings(glyph_height):
+    """Warn when the plan's digits are smaller than any size at which the numbers were verified."""
+    if glyph_height is not None and glyph_height < MIN_NUMBER_GLYPH_HEIGHT:
+        return [{'code':'number_glyphs_below_verified_height','plan_glyph_height_px':glyph_height,
+                 'verified_min_px':MIN_NUMBER_GLYPH_HEIGHT,
+                 'message':f'Digits are {glyph_height:g} px tall; below {MIN_NUMBER_GLYPH_HEIGHT} px, '
+                           'accepted numbers were wrong in resized test plans. Check every number.'}]
+    return []
 
 
 def read_mosaics(mappings):
@@ -205,8 +223,10 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT):
                                                   'blue_region_boxes_xywh_px':special,'parameters':parameters})
     jobs,number_maps = make_mosaics(rgb,boxes,'numbers',destination,retry_height)
     retry_scale = jobs[0].get('retry_scale') if jobs else None
+    glyph_height = jobs[0]['glyph_height_px'] if jobs else None
+    warnings = glyph_warnings(glyph_height)
     parameters['number_retry'] = {'target_glyph_height_px':retry_height or None,'scale':retry_scale,
-                                  'plan_glyph_height_px':round(retry_height/retry_scale,1) if retry_scale else None}
+                                  'plan_glyph_height_px':glyph_height}
     row_jobs,row_maps = make_mosaics(rgb,row_boxes,'letters',destination)
     jobs.extend(row_jobs)
     jobs.append({'image':str(destination/'rgb.png'),'output':str(destination/'page-ocr.json'),'kind':'page'})
@@ -267,7 +287,7 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT):
               'identity_candidates':sum(s['seat_id'] is not None for s in seats),
               'unmatched':sum(s['seat_id'] is None for s in seats),'duplicate_ids':sorted(duplicates),
               'blue_regions':len(accessibility),'gap_candidates':len(gaps),
-              'reasons':dict(Counter(s['reason'] for s in seats if s['reason'])),
+              'reasons':dict(Counter(s['reason'] for s in seats if s['reason'])),'warnings':warnings,
               'recognition_accuracy':None,'detection_recall':None,'needs_review':True}}
     write_json(destination/'seats.json',result)
     return result
@@ -280,4 +300,7 @@ if __name__ == '__main__':
                         help='Glyph height in pixels for the per-tile number retry; 0 retries on the enlarged '
                              'mosaic and reproduces the first run')
     args = parser.parse_args()
-    print(json.dumps(run(args.image,args.output_dir,args.retry_height)['summary']))
+    summary = run(args.image,args.output_dir,args.retry_height)['summary']
+    for warning in summary['warnings']:
+        print(f"WARNING: {warning['message']}",file=sys.stderr)
+    print(json.dumps(summary))

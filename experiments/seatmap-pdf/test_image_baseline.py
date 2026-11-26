@@ -2,7 +2,8 @@ from pathlib import Path
 import tempfile
 import unittest
 from PIL import Image, ImageDraw
-from image_baseline import detect_shapes, assign_identity, bound_box_zones, gap_candidates, make_mosaics
+from image_baseline import (MIN_NUMBER_GLYPH_HEIGHT, assign_identity, bound_box_zones, detect_shapes,
+                            gap_candidates, glyph_warnings, make_mosaics)
 
 
 def ink_size(image, tile):
@@ -54,6 +55,22 @@ class MosaicTests(unittest.TestCase):
             self.assertNotIn('retry_image',first[0])
             self.assertNotIn('retry_tile',first[0]['tiles'][0])
             self.assertEqual(Path(first[0]['image']).read_bytes(),Path(second[0]['image']).read_bytes())
+
+    def test_job_records_the_plan_glyph_height_with_or_without_a_retry(self):
+        for factor in (1,2):
+            image,boxes = plan(factor)
+            for retry_height in (0,20):
+                with tempfile.TemporaryDirectory() as folder:
+                    job = make_mosaics(image,boxes,'numbers',Path(folder),retry_height)[0][0]
+                    self.assertAlmostEqual(job['glyph_height_px'],20*factor,delta=1)
+
+    def test_small_digits_get_a_warning_and_verified_sizes_do_not(self):
+        self.assertEqual(glyph_warnings(MIN_NUMBER_GLYPH_HEIGHT),[])
+        self.assertEqual(glyph_warnings(57.0),[])
+        self.assertEqual(glyph_warnings(None),[])
+        warning, = glyph_warnings(MIN_NUMBER_GLYPH_HEIGHT-1)
+        self.assertEqual(warning['code'],'number_glyphs_below_verified_height')
+        self.assertEqual(warning['plan_glyph_height_px'],MIN_NUMBER_GLYPH_HEIGHT-1)
 
     def test_row_letter_mosaic_has_no_retry_image(self):
         with tempfile.TemporaryDirectory() as folder:

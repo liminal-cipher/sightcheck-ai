@@ -135,10 +135,20 @@ are retried with single-line or single-character segmentation. The number retry
 reads each glyph resized to a fixed height (`NUMBER_RETRY_HEIGHT`, 18 px), not
 the enlarged one: at three times its printed size (57 px) a single `6` or `9`
 standing alone returned no text at all. A target height keeps this independent
-of the plan's resolution. `--retry-height 0` reproduces the first run. Plans
-with glyphs much smaller than the Theatre 2 and 3 plans (19 px) were not read
-reliably in resized copies; `seats.json` records the measured height as
-`parameters.number_retry.plan_glyph_height_px`. Row `I` is still unread; Theatre 2 also has unresolved
+of the plan's resolution. `--retry-height 0` reproduces the first run.
+
+The plan's digit height is measured and saved as
+`parameters.number_retry.plan_glyph_height_px`. Copies of the two plans resized
+to 0.95-3 times (digits 18-57 px) read all 750 numbers. Of seven copies resized
+to 0.5-0.9 times (10-17 px), five returned wrong numbers at an accepted
+confidence, in 1 to 20 cells each. A plan with digits under
+`MIN_NUMBER_GLYPH_HEIGHT` (18 px) therefore gets a
+`number_glyphs_below_verified_height` entry in `summary.warnings` and a line on
+stderr; its numbers are still written and need a full check. Resized copies are
+not real scans, so the limit is a lower bound on caution, not a guarantee above
+it.
+
+Row `I` is still unread; Theatre 2 also has unresolved
 O/R row markers and orchestra-pit labels. Full-page OCR merges neighboring digits
 into long strings. Its valid BOX labels can still locate the two side columns.
 
