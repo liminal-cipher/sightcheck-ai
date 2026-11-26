@@ -9,6 +9,10 @@ are in [the experiment report](experiment-report.md) (Korean).
   legends). Claude Sonnet 5.5 read all 750 cells; the structure check found no
   contradictions. Accuracy evidence comes from 70 prediction-blind labels and is
   limited to that purposive sample.
+- JPEG without a model: local OCR alone settles zone, row and number for 710
+  of the 750 cells, all in agreement with the Sonnet reading, and abstains on
+  the 40 orchestra-pit cells. 55 of the 710 take their row from the rows above
+  and below and are marked as inferred.
 - Not measured: CV detection recall, position error, and any venue other than
   ACC theatres 1-3.
 
