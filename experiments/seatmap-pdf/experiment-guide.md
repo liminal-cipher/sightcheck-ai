@@ -344,6 +344,24 @@ OP seats, theatre 3 lists 244 regular seats; wheelchair seats are blue regions
 and are not counted here. The report goes to
 `output/phase-abc/structure-check.json` (`--name` changes the file stem).
 
+### Resolution sweep
+
+`resolution_sweep.py` resizes both plans by a list of factors, reads each copy
+with the image baseline, and scores numbers and full identities against a
+reference reading of the original plan, matched by cell position:
+
+```powershell
+& $seatmapPython experiments/seatmap-pdf/resolution_sweep.py
+```
+
+It prints one line per factor (digit height, warning, right/wrong/abstained)
+and writes `output/resolution-sweep/summary.json`. The reference defaults to the
+full Sonnet reading in `output/phase-abc/api-sonnet-high-cells`, which is not
+ground truth, and a resized copy is not a real scan. `--factor` and `--theatre`
+narrow the run; `--retry-height`, `--letter-retry-height` and
+`--no-row-inference` are passed to the baseline. The 14 default factors take
+about a minute.
+
 ### Whole-map review page
 
 `make_map_review.py` draws every detected cell on each plan, colored by the
