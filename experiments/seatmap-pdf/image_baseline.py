@@ -4,6 +4,7 @@ from collections import Counter
 import csv
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -13,6 +14,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 BASE = Path(__file__).resolve().parent
+MOSAIC_SCALE = 3
+# Glyph height in pixels for the number retry. Theatres 2 and 3 print digits 19 px tall, so the
+# first pass shows them at 57 px, where a lone 6 or 9 returned no text. The retry read all 750
+# numbers at 12 to 22 px, lost every lone 4 from 24 px, and misread one number at 10 px. On copies
+# of the plans resized 1.5 and 2 times, 16 and 20 px read all 750 and 12 px misread some.
+NUMBER_RETRY_HEIGHT = 18
 
 
 def write_json(path, value):
@@ -47,31 +54,66 @@ def detect_shapes(rgb):
                                 'neutral_mask_threshold':[70,180],'channel_spread_max':20}
 
 
-def make_mosaics(rgb, boxes, kind, destination):
-    """Isolate white-on-gray digits from boxes; preserve row-letter polarity."""
+def ink_height(crop):
+    """Height in pixels of the dark glyph in a binarized crop; 0 when it is blank."""
+    rows = np.flatnonzero((np.asarray(crop)<128).any(axis=1))
+    return int(rows[-1]-rows[0]+1) if rows.size else 0
+
+
+def make_mosaics(rgb, boxes, kind, destination, retry_height=None):
+    """Isolate white-on-gray digits from boxes; preserve row-letter polarity.
+
+    The first OCR pass reads every glyph enlarged MOSAIC_SCALE times. With
+    retry_height set, a second mosaic holds the same glyphs resized so that the
+    plan's median glyph is retry_height pixels tall, for the per-tile retry: the
+    LSTM engine returns nothing for a large glyph that stands alone, most often
+    6 and 9. A target height, not a fixed factor, keeps the retry independent of
+    the plan's resolution.
+    """
     jobs, mappings = [], []
     tile, columns, chunk = 160, 10, 100
+    crops = []
+    for x,y,w,h in boxes:
+        inset = max(2,round(min(w,h)*.07))
+        crop = np.array(rgb.crop((x+inset,y+inset,x+w-inset,y+h-inset)).convert('L'))
+        if kind == 'numbers':
+            crop = np.where(crop>195,0,255).astype('uint8')
+        else:
+            crop = np.where(crop<160,0,255).astype('uint8')
+        crop = Image.fromarray(crop)
+        crop.thumbnail((tile-40,tile-40))
+        crops.append(crop)
+    heights = [height for height in map(ink_height,crops) if height]
+    retry_scale = retry_height/float(np.median(heights)) if retry_height and heights else None
+    if retry_scale:
+        margin = max(8,round(retry_height*.6))
+        retry_tile = math.ceil(max(max(crop.size) for crop in crops)*retry_scale)+2*margin
     for start in range(0,len(boxes),chunk):
-        subset = boxes[start:start+chunk]
-        canvas = Image.new('L',(columns*tile, ((len(subset)+columns-1)//columns)*tile),255)
+        subset = crops[start:start+chunk]
+        grid_rows = (len(subset)+columns-1)//columns
+        canvas = Image.new('L',(columns*tile, grid_rows*tile),255)
+        retry = Image.new('L',(columns*retry_tile, grid_rows*retry_tile),255) if retry_scale else None
         mapping = []
-        for offset,(x,y,w,h) in enumerate(subset):
-            inset = max(2,round(min(w,h)*.07))
-            crop = np.array(rgb.crop((x+inset,y+inset,x+w-inset,y+h-inset)).convert('L'))
-            if kind == 'numbers':
-                crop = np.where(crop>195,0,255).astype('uint8')
-            else:
-                crop = np.where(crop<160,0,255).astype('uint8')
-            crop = Image.fromarray(crop)
-            crop.thumbnail((tile-40,tile-40))
-            crop = crop.resize((min(tile-40,crop.width*3),min(tile-40,crop.height*3)))
+        for offset,crop in enumerate(subset):
+            large = crop.resize((min(tile-40,crop.width*MOSAIC_SCALE),min(tile-40,crop.height*MOSAIC_SCALE)))
             tx,ty = (offset%columns)*tile,(offset//columns)*tile
-            canvas.paste(crop,(tx+(tile-crop.width)//2,ty+(tile-crop.height)//2))
-            mapping.append({'index':start+offset,'tile':[tx,ty,tx+tile,ty+tile]})
+            canvas.paste(large,(tx+(tile-large.width)//2,ty+(tile-large.height)//2))
+            entry = {'index':start+offset,'tile':[tx,ty,tx+tile,ty+tile]}
+            if retry is not None:
+                small = crop.resize((max(1,round(crop.width*retry_scale)),max(1,round(crop.height*retry_scale))))
+                rx,ry = (offset%columns)*retry_tile,(offset//columns)*retry_tile
+                retry.paste(small,(rx+(retry_tile-small.width)//2,ry+(retry_tile-small.height)//2))
+                entry['retry_tile'] = [rx,ry,rx+retry_tile,ry+retry_tile]
+            mapping.append(entry)
         image_path = destination/f'{kind}-{start:04}.png'
         output_path = destination/f'{kind}-{start:04}.json'
         canvas.save(image_path)
-        jobs.append({'image':str(image_path),'output':str(output_path),'kind':kind,'tiles':mapping})
+        job = {'image':str(image_path),'output':str(output_path),'kind':kind,'tiles':mapping}
+        if retry is not None:
+            retry_path = destination/f'{kind}-{start:04}-retry.png'
+            retry.save(retry_path)
+            job.update(retry_image=str(retry_path),retry_scale=round(retry_scale,4))
+        jobs.append(job)
         mappings.append((output_path,mapping))
     return jobs,mappings
 
@@ -151,7 +193,7 @@ def gap_candidates(seats, size):
     return gaps
 
 
-def run(source, destination):
+def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT):
     destination = destination.resolve(); destination.mkdir(parents=True,exist_ok=True)
     with Image.open(source) as image:
         metadata = {'format':image.format,'source_mode':image.mode,'size_px':list(image.size),
@@ -161,7 +203,10 @@ def run(source, destination):
     boxes,row_boxes,special,parameters = detect_shapes(rgb)
     write_json(destination/'shape-detection.json',{'boxes_xywh_px':boxes,'row_marker_boxes_xywh_px':row_boxes,
                                                   'blue_region_boxes_xywh_px':special,'parameters':parameters})
-    jobs,number_maps = make_mosaics(rgb,boxes,'numbers',destination)
+    jobs,number_maps = make_mosaics(rgb,boxes,'numbers',destination,retry_height)
+    retry_scale = jobs[0].get('retry_scale') if jobs else None
+    parameters['number_retry'] = {'target_glyph_height_px':retry_height or None,'scale':retry_scale,
+                                  'plan_glyph_height_px':round(retry_height/retry_scale,1) if retry_scale else None}
     row_jobs,row_maps = make_mosaics(rgb,row_boxes,'letters',destination)
     jobs.extend(row_jobs)
     jobs.append({'image':str(destination/'rgb.png'),'output':str(destination/'page-ocr.json'),'kind':'page'})
@@ -231,5 +276,8 @@ def run(source, destination):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image',type=Path); parser.add_argument('--output-dir',type=Path,required=True)
+    parser.add_argument('--retry-height',type=float,default=NUMBER_RETRY_HEIGHT,
+                        help='Glyph height in pixels for the per-tile number retry; 0 retries on the enlarged '
+                             'mosaic and reproduces the first run')
     args = parser.parse_args()
-    print(json.dumps(run(args.image,args.output_dir)['summary']))
+    print(json.dumps(run(args.image,args.output_dir,args.retry_height)['summary']))

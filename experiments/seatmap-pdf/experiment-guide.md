@@ -131,9 +131,15 @@ size and fill ratio.
 
 Numbers are cropped, contrast-inverted and enlarged in mosaics. Sparse OCR
 handles many two-digit numbers, but skips some single characters; uncertain tiles
-are retried with single-line or single-character segmentation. The first run
-still misses some `6`/`9` glyphs and row `I`; Theatre 2 also has unresolved O/R
-row markers and orchestra-pit labels. Full-page OCR merges neighboring digits
+are retried with single-line or single-character segmentation. The number retry
+reads each glyph resized to a fixed height (`NUMBER_RETRY_HEIGHT`, 18 px), not
+the enlarged one: at three times its printed size (57 px) a single `6` or `9`
+standing alone returned no text at all. A target height keeps this independent
+of the plan's resolution. `--retry-height 0` reproduces the first run. Plans
+with glyphs much smaller than the Theatre 2 and 3 plans (19 px) were not read
+reliably in resized copies; `seats.json` records the measured height as
+`parameters.number_retry.plan_glyph_height_px`. Row `I` is still unread; Theatre 2 also has unresolved
+O/R row markers and orchestra-pit labels. Full-page OCR merges neighboring digits
 into long strings. Its valid BOX labels can still locate the two side columns.
 
 Row assignment requires two agreeing OCR row markers. BOX assignment follows a

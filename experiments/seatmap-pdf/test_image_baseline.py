@@ -1,6 +1,64 @@
+from pathlib import Path
+import tempfile
 import unittest
 from PIL import Image, ImageDraw
-from image_baseline import detect_shapes, assign_identity, bound_box_zones, gap_candidates
+from image_baseline import detect_shapes, assign_identity, bound_box_zones, gap_candidates, make_mosaics
+
+
+def ink_size(image, tile):
+    """Width and height of the dark glyph inside one mosaic tile."""
+    x0,y0,x1,y1 = image.crop(tile).point(lambda v: 255 if v<128 else 0).getbbox()
+    return x1-x0, y1-y0
+
+
+def plan(factor):
+    """Two gray cells with a white bar 20*factor px tall, as a plan scanned at another resolution."""
+    image = Image.new('RGB',(120*factor,60*factor),(130,130,130)); draw = ImageDraw.Draw(image)
+    boxes = [(10*factor,10*factor,36*factor,36*factor),(60*factor,10*factor,36*factor,36*factor)]
+    for x,y,w,h in boxes:
+        draw.rectangle((x+12*factor,y+8*factor,x+22*factor-1,y+28*factor-1),fill='white')
+    return image,boxes
+
+
+class MosaicTests(unittest.TestCase):
+    def setUp(self):
+        self.image,self.boxes = plan(1)
+
+    def test_number_retry_glyph_has_target_height_at_any_plan_resolution(self):
+        for factor in (1,2,3):
+            image,boxes = plan(factor)
+            with tempfile.TemporaryDirectory() as folder:
+                job = make_mosaics(image,boxes,'numbers',Path(folder),20)[0][0]
+                self.assertAlmostEqual(job['retry_scale'],1/factor,places=3)
+                with Image.open(job['retry_image']) as retry:
+                    side = job['tiles'][0]['retry_tile'][2]
+                    self.assertEqual(retry.size,(10*side,side))
+                    for entry in job['tiles']:
+                        width,height = ink_size(retry,entry['retry_tile'])
+                        self.assertAlmostEqual(height,20,delta=1)
+                        self.assertAlmostEqual(width,10,delta=1)
+
+    def test_first_mosaic_still_enlarges_three_times(self):
+        with tempfile.TemporaryDirectory() as folder:
+            job = make_mosaics(self.image,self.boxes,'numbers',Path(folder),20)[0][0]
+            with Image.open(job['image']) as main:
+                self.assertEqual(main.size,(1600,160))
+                width,height = ink_size(main,job['tiles'][1]['tile'])
+                self.assertAlmostEqual(width,30,delta=2)
+                self.assertAlmostEqual(height,60,delta=2)
+
+    def test_without_retry_height_only_the_first_mosaic_is_written(self):
+        with tempfile.TemporaryDirectory() as plain, tempfile.TemporaryDirectory() as retried:
+            first,_ = make_mosaics(self.image,self.boxes,'numbers',Path(plain),0)
+            second,_ = make_mosaics(self.image,self.boxes,'numbers',Path(retried),20)
+            self.assertNotIn('retry_image',first[0])
+            self.assertNotIn('retry_tile',first[0]['tiles'][0])
+            self.assertEqual(Path(first[0]['image']).read_bytes(),Path(second[0]['image']).read_bytes())
+
+    def test_row_letter_mosaic_has_no_retry_image(self):
+        with tempfile.TemporaryDirectory() as folder:
+            jobs,_ = make_mosaics(self.image,self.boxes,'letters',Path(folder))
+            self.assertNotIn('retry_image',jobs[0])
 
 
 class ImageTests(unittest.TestCase):

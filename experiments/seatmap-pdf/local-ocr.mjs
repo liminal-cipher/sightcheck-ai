@@ -32,12 +32,17 @@ try {
       if (words.filter(inside).some(w => w.confidence >= 60)) continue;
       await worker.setParameters({ tessedit_pageseg_mode:
         job.kind === 'letters' ? PSM.SINGLE_CHAR : PSM.SINGLE_LINE });
-      const { data: retry } = await worker.recognize(job.image, {
-        rectangle: { left: x0, top: y0, width: x1 - x0, height: y1 - y0 },
+      // A retry mosaic holds the same tiles at a smaller glyph scale; map its boxes back to this mosaic.
+      const [rx0, ry0, rx1, ry1] = job.retry_image ? entry.retry_tile : entry.tile;
+      const zoom = (x1 - x0) / (rx1 - rx0);
+      const { data: retry } = await worker.recognize(job.retry_image ?? job.image, {
+        rectangle: { left: rx0, top: ry0, width: rx1 - rx0, height: ry1 - ry0 },
       }, { text: true, blocks: true });
       const replacement = (retry.blocks ?? []).flatMap(b => b.paragraphs ?? [])
         .flatMap(p => p.lines ?? []).flatMap(l => l.words ?? [])
-        .map(w => ({ text: w.text, confidence: w.confidence, bbox: w.bbox, fallback: true }));
+        .map(w => ({ text: w.text, confidence: w.confidence, fallback: true, bbox: {
+          x0: x0 + (w.bbox.x0 - rx0) * zoom, y0: y0 + (w.bbox.y0 - ry0) * zoom,
+          x1: x0 + (w.bbox.x1 - rx0) * zoom, y1: y0 + (w.bbox.y1 - ry0) * zoom } }));
       if (replacement.length) words = [...words.filter(w => !inside(w)), ...replacement];
     }
     await fs.writeFile(job.output, JSON.stringify({ sparseText, words }, null, 2));
