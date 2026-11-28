@@ -1,7 +1,11 @@
 # ACC seat-map experiment: commands and tools
 
-This guide holds the commands and tool behavior. Results, reasons and limits
-are in [the experiment report](experiment-report.md) (Korean).
+> Commands and tool behavior for the seat-map reading experiment.
+>
+> Experiment guide · in progress · [Document index](../../docs/README.md)
+
+Results, reasons and limits are in
+[the experiment report](experiment-report.md) (Korean).
 
 - PDF (theatre 1): seven plans, 3,760 seat texts connected to blocks; the user
   checked every block in color overlays.

@@ -1,4 +1,8 @@
-# VLM integration spike
+# VLM 연결 실험 (VLM Integration Spike)
+
+> 저장된 VLM 출력(JSON)을 변환 API에 연결해 3D 모델과 시야 계산까지 이어지는지 확인한 실험.
+>
+> 실험 보고서 · 2026-10-01 실행 · [문서 목차](../../docs/README.md)
 
 실행일: 2026-10-01 (KST). 기준 HEAD: `61a4278446c5d5b2da5318191cc298d6609dd0f0`.
 기계 판독 결과와 입력 SHA-256: [run-results.json](./run-results.json).
