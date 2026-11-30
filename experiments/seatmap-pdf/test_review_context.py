@@ -135,7 +135,7 @@ class ContextTests(unittest.TestCase):
             output = Path(directory)
             source = output/'theatre-1'/'plan'
             source.mkdir(parents=True)
-            inputs = output/'input/theatre-1'
+            inputs = output/'input/acc/theatre-1'
             inputs.mkdir(parents=True)
             with fitz.open() as pdf:
                 page = pdf.new_page(width=100,height=100)

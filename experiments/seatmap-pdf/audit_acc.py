@@ -21,8 +21,10 @@ summary = {"executed_at_utc": datetime.now(timezone.utc).isoformat(),
                       "Image OCR and OpenCV recognition performance is not measured."]}
 previews = []
 for record in manifest["files"]:
+    if record.get("venue", "acc") != "acc":
+        continue  # the manifest also lists other venues; this audit covers ACC only
     source = Path(record["source_path"])
-    copied = BASE / "input" / f"theatre-{record['theatre']}" / Path(record["copy_path"]).name
+    copied = BASE / "input" / "acc" / f"theatre-{record['theatre']}" / Path(record["copy_path"]).name
     assert hashlib.sha256(source.read_bytes()).hexdigest() == record["sha256"]
     assert hashlib.sha256(copied.read_bytes()).hexdigest() == record["sha256"]
     if copied.suffix.lower() == ".pdf":

@@ -47,7 +47,7 @@ def render(pdf_path, layout, output_path, scale):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--input-dir', type=Path, default=BASE/'input/theatre-1')
+    parser.add_argument('--input-dir', type=Path, default=BASE/'input/acc/theatre-1')
     parser.add_argument('--layout-dir', type=Path, default=BASE/'output/phase-abc/theatre-1',
                         help='Folder holding <layout>/seats.json from extract_layout.py')
     parser.add_argument('--output-dir', type=Path, default=BASE/'output/phase-abc/block-overlays')

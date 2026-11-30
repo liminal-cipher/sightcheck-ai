@@ -176,7 +176,7 @@ def write_pdf_contexts(output, review):
     for document, samples in grouped.items():
         source = output/'theatre-1'/document
         layout = json.loads((source/'seats.json').read_text(encoding='utf-8'))
-        with fitz.open(BASE/'input/theatre-1'/f'{document}.pdf') as pdf:
+        with fitz.open(BASE/'input/acc/theatre-1'/f'{document}.pdf') as pdf:
             rules = [rule for group in connected_rules(pdf[0]) for rule in group]
         with Image.open(source/'page.png') as image:
             sx, sy = image.width/layout['page_size_pt'][0], image.height/layout['page_size_pt'][1]
@@ -337,7 +337,7 @@ def main():
     prior = json.loads((prior_dir/'summary.json').read_text(encoding='utf-8'))
     old_rows = {r['file']:r for r in prior['pdf_results']}
     samples, comparisons, images = [], [], []
-    for pdf in sorted((BASE/'input/theatre-1').glob('*.pdf')):
+    for pdf in sorted((BASE/'input/acc/theatre-1').glob('*.pdf')):
         destination = output/'theatre-1'/pdf.stem; destination.mkdir(parents=True,exist_ok=True)
         result = extract(pdf)
         old = json.loads((prior_dir/'theatre-1'/pdf.stem/'seats.json').read_text(encoding='utf-8'))
@@ -379,7 +379,7 @@ def main():
         with Image.open(destination/'page.png') as page_image:
             sample_document(pdf.stem,candidates,page_image,2,output,samples,'pt',sha)
     for theatre in ['theatre-2','theatre-3']:
-        source, = (BASE/'input'/theatre).glob('*.jpg')
+        source, = (BASE/'input'/'acc'/theatre).glob('*.jpg')
         destination = output/theatre
         result = json.loads((destination/'seats.json').read_text()) if args.skip_images else run_image(source,destination)
         images.append({'file':source.name,**result['summary'],'size_px':result['size_px'],'source_mode':result['source_mode']})

@@ -53,14 +53,17 @@ parser. Dependencies are isolated in the experiment's existing `.venv`; no
 product dependency files were changed.
 
 Private input files and cached audit results are intentionally absent from Git.
-The independent PDF/image commands below work with locally supplied inputs;
+Local inputs are grouped by venue: `input/<venue>/<hall>/<file>`, where `acc`
+holds ACC theatres 1-3 (`theatre-1`, `theatre-2`, `theatre-3`, the folders the
+scripts read) and `ntok` holds National Theater of Korea plans that no script
+reads yet. The independent PDF/image commands below work with locally supplied inputs;
 the comparison runner additionally requires the saved `output/acc-audit`
 summary and per-PDF `seats.json` files. `audit_acc.py` and `write_acc_review.py`
 preserve the earlier audit workflow, not the improved algorithm. If recreating
 that earlier audit in a new local environment, its private `input/manifest.json`
 must contain a `files` array with `source_path`, `copy_path`, `theatre`, `sha256`,
 `source_mtime_ns`, and `expected_count_from_filename`; `copy_filename_seat_count`
-is optional. These values must describe the local files and verified metadata,
+is optional, and records whose `venue` is not `acc` are skipped. These values must describe the local files and verified metadata,
 not guessed values. Run `audit_acc.py` and then `write_acc_review.py` only when
 intentionally recreating that audit: they write to `output/acc-audit`.
 Do not commit the manifest, source paths, cached audit, or generated images.
@@ -68,8 +71,8 @@ Do not commit the manifest, source paths, cached audit, or generated images.
 Individual runs:
 
 ```powershell
-& $seatmapPython experiments/seatmap-pdf/extract_layout.py experiments/seatmap-pdf/input/theatre-1/arena-944.pdf --output-dir experiments/seatmap-pdf/output/single-pdf
-& $seatmapPython experiments/seatmap-pdf/image_baseline.py experiments/seatmap-pdf/input/theatre-3/theatre-3-248.jpg --output-dir experiments/seatmap-pdf/output/single-image
+& $seatmapPython experiments/seatmap-pdf/extract_layout.py experiments/seatmap-pdf/input/acc/theatre-1/arena-944.pdf --output-dir experiments/seatmap-pdf/output/single-pdf
+& $seatmapPython experiments/seatmap-pdf/image_baseline.py experiments/seatmap-pdf/input/acc/theatre-3/theatre-3-248.jpg --output-dir experiments/seatmap-pdf/output/single-image
 ```
 
 The original 2026-10-20 PDF baseline (`extract_seats.py`, kept unchanged)

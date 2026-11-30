@@ -81,7 +81,7 @@ def resized_plan(source, factor, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--factor', type=float, action='append', help=f'Resize factor; repeatable (default: {FACTORS})')
-    parser.add_argument('--theatre', action='append', help=f'Theatre folder under input/; repeatable (default: {THEATRES})')
+    parser.add_argument('--theatre', action='append', help=f'Theatre folder under input/acc/; repeatable (default: {THEATRES})')
     parser.add_argument('--output-dir', type=Path, default=BASE/'output/resolution-sweep')
     parser.add_argument('--reference-dir', type=Path, default=BASE/'output/phase-abc',
                         help='Folder with <theatre>/seats.json of the original plan and the reading folder')
@@ -92,7 +92,7 @@ def main():
     args = parser.parse_args()
     rows = []
     for theatre in args.theatre or THEATRES:
-        source, = (BASE/'input'/theatre).glob('*.jpg')
+        source, = (BASE/'input'/'acc'/theatre).glob('*.jpg')
         reference = load_reference(args.reference_dir, args.readings, theatre)
         for factor in args.factor or FACTORS:
             destination = args.output_dir/f'x{factor:g}'/theatre
