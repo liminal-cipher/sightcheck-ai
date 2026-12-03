@@ -861,6 +861,8 @@ async function handleClick(event) {
       const mode = el.dataset.seatMode, label = el.dataset.seat;
       if (mode === 'preview' || mode === 'review') {
         captureForms(); state.selectedSeat = label;
+        // A seat pick means "show me this seat", so leave the overview camera.
+        state.view.mode = 'seat';
         if (mode === 'review') renderEditor({ capture: false });
         else { $('#seat-map').innerHTML = seatMapView(); renderViews(); applyBusy(); }
       } else if (mode === 'floor') {
