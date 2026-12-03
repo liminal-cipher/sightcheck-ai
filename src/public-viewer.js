@@ -1,89 +1,206 @@
+import './tokens.css';
 import './public-viewer.css';
-import {validateModel,getSeats,getTarget,analyzeSightline} from './model.js';
+import {validateModel, getSeats, analyzeSightline} from './model.js';
 import {VenueViewer} from './scene.js';
-const app=document.querySelector('#app'),slug=new URLSearchParams(location.search).get('publication');
-const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let publication,model,seats,viewer,selected=0,comparison=null,targetId,eyeHeight=1.2,stopped=false;
-const metric=kind=>fetch(`/api/v1/publications/${slug}/metrics`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})}).catch(()=>{});
-function announce(type,extra={}) {
-  if(window.parent===window || !publication)return;
-  for(const origin of new Set([location.origin,...publication.allowedOrigins]))window.parent.postMessage({namespace:'sightcheck',version:1,type,publicationId:slug,...extra},origin);
+import {seatTitle, describeView, photoMeta} from './widget-copy.js';
+
+// Audience widget shown inside a booking site's seat-selection page. The
+// booking site keeps its own seat map and sends `select-seat` messages; the
+// widget shows only the selected seat (or two seats while comparing).
+const EYE_HEIGHT = 1.2;
+const LAYOUT = 'theatre';
+const app = document.querySelector('#app');
+const slug = new URLSearchParams(location.search).get('publication');
+const esc = value => String(value).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+let publication, model, seats, viewer, targetId;
+let selected = null, comparison = null, comparing = false, showPhoto = false, stopped = false;
+const analyses = new Map();
+
+const metric = kind => fetch(`/api/v1/publications/${encodeURIComponent(slug)}/metrics`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind})}).catch(() => {});
+function announce(type, extra = {}) {
+  if (window.parent === window || !publication) return;
+  for (const origin of new Set([location.origin, ...publication.allowedOrigins])) window.parent.postMessage({namespace: 'sightcheck', version: 1, type, publicationId: slug, ...extra}, origin);
 }
-function stop(message) {
-  stopped=true;viewer?.destroy();app.innerHTML=`<main class="unavailable"><span class="wordmark">시야체크.</span><h1>시야 안내를 준비하고 있습니다</h1><p>${esc(message)}</p><button id="retry">다시 확인</button></main>`;
-  document.querySelector('#retry').onclick=()=>location.reload();announce('unavailable');
-}
-async function load() {
-  if(!slug)return stop('공연기획자가 제공한 시야 안내 링크로 접속해 주세요.');
-  app.innerHTML='<main class="unavailable"><span class="wordmark">시야체크.</span><p role="status">좌석 시야를 불러오고 있습니다.</p></main>';
-  try {
-    const res=await fetch(`/api/v1/publications/${encodeURIComponent(slug)}`),data=await res.json();if(!res.ok)throw new Error(data.error);
-    publication=data.publication;model=validateModel(publication.model);seats=getSeats(model);targetId=model.activeTargetId;
-    const param=new URLSearchParams(location.search).get('seat');if(param){const i=seats.findIndex(s=>s.label===param);if(i>=0)selected=i;}
-    app.innerHTML=`<header><span class="wordmark">시야체크<span>.</span></span><span class="state-badge">${publication.mode==='reviewed'?'공개 좌석 현장 대조 기록 있음':'현장 검수 전 · 시연'}</span></header>
-      <main><div class="event-info"><h1>${esc(publication.eventName)}</h1><p>${esc(model.name)} · ${esc(publication.sessionLabel)}</p></div>
-      <div class="public-layout"><aside class="map-panel"><h2>어떤 자리에서 볼까요?</h2><label>구역 <select id="section"><option value="">전체 공개 좌석</option>${[...new Set(seats.map(s=>s.section))].map(s=>`<option>${esc(s)}</option>`).join('')}</select></label><div id="seat-map" class="seat-map" aria-label="공개 승인된 좌석도"></div><label>좌석 선택 <select id="seat-select">${seats.map((s,i)=>`<option value="${i}">${esc(s.section)} · ${esc(s.label)}</option>`).join('')}</select></label><button id="compare" class="secondary">다른 좌석과 비교</button><button id="clear" class="quiet" hidden>비교 해제</button><p class="muted">공개된 시야 안내 좌석입니다. 실제 잔여석은 예매처에서 확인하세요.</p></aside>
-      <section class="scene-panel"><div class="scene-heading"><h2 id="view-title"></h2><select id="target" aria-label="관람 대상">${model.targets.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></div><div id="scene" class="scene"><div class="scene-stamp">치수 기반 시뮬레이션</div></div><div class="controls"><label>앉은 눈높이 <input id="height" type="range" min="0.9" max="1.45" step="0.05" value="1.2"><output id="height-value">1.20m</output></label><label><input id="overlay" type="checkbox">가린 표본 표시</label><button id="reset" class="quiet">정면 보기</button></div><div id="finding" class="finding" aria-live="polite"></div><div id="photo-panel"></div><div class="actions"><a id="ticket" class="primary" hidden target="_blank" rel="noopener noreferrer">공식 예매처에서 확인</a><span id="graphics-status" class="muted" role="status"></span></div></section></div>
-      <footer>게시 ${esc(publication.publishedAt.slice(0,10))} · 배치 버전 ${publication.sourceRevision}<br>등록된 고정 구조물과 지정 관람 대상의 예상 시야입니다. 앞사람·자세·연출 변경·관람 만족도는 보증하지 않습니다.</footer></main>`;
-    viewer=new VenueViewer(document.querySelector('#scene'),s=>{const el=document.querySelector('#graphics-status');if(el)el.textContent=s;});viewer.rebuild(model,'theatre');
-    document.querySelector('#section').onchange=drawMap;
-    document.querySelector('#seat-select').onchange=e=>choose(Number(e.target.value));
-    document.querySelector('#compare').onclick=()=>{comparePick=true;document.querySelector('#compare').textContent='비교할 좌석을 선택하세요';};
-    document.querySelector('#clear').onclick=()=>{comparison=null;comparePick=false;update();};
-    document.querySelector('#target').value=targetId;document.querySelector('#target').onchange=e=>{targetId=e.target.value;viewer.resetDirection();update();};
-    document.querySelector('#height').oninput=e=>{eyeHeight=Number(e.target.value);update();};
-    document.querySelector('#overlay').onchange=update;document.querySelector('#reset').onclick=()=>viewer.resetDirection();
-    if(model.ticketUrl){const link=document.querySelector('#ticket');link.href=model.ticketUrl;link.hidden=false;link.onclick=()=>metric('ticket_out');}
-    drawMap();update();metric('view');announce('ready',{seatLabels:seats.map(s=>s.label)});
-  } catch(error) {stop(error.message || '페이지를 불러오지 못했습니다.');}
-}
-let comparePick=false;
-function choose(index) {
-  if(stopped || !seats[index])return;
-  if(comparePick){if(index===selected)return;comparison=index;comparePick=false;metric('compare');}
-  else selected=index;
-  update();announce('seat-changed',{seatLabel:seats[selected].label});
-}
-function drawMap() {
-  const section=document.querySelector('#section').value,visible=seats.filter(s=>!section||s.section===section);
-  const xs=visible.map(s=>s.x),zs=visible.map(s=>s.z),minX=Math.min(...xs)-.8,maxX=Math.max(...xs)+.8,minZ=Math.min(...zs)-.8,maxZ=Math.max(...zs)+.8;
-  const map=document.querySelector('#seat-map');map.innerHTML=`<span class="map-caption">${esc(getTarget(model,targetId).name)} 방향은 3D에서 확인</span>`;
-  const display=visible.slice(0,400);
-  for(const seat of display) {
-    const button=document.createElement('button');button.className='seat-dot';button.textContent=seat.label;button.title=`${seat.section} ${seat.label}`;button.setAttribute('aria-label',`좌석 ${seat.label}`);button.dataset.index=String(seat.id);
-    button.style.left=`${7+(seat.x-minX)/(maxX-minX)*86}%`;button.style.top=`${18+(seat.z-minZ)/(maxZ-minZ)*70}%`;button.onclick=()=>choose(seat.id);map.append(button);
+const analysis = index => {
+  if (!analyses.has(index)) analyses.set(index, analyzeSightline(model, seats[index], LAYOUT, EYE_HEIGHT, targetId));
+  return analyses.get(index);
+};
+const photoFor = index => publication.evidence.find(e => e.seatLabel === seats[index].label && e.targetId === targetId && e.assetId);
+
+app.innerHTML = `<article class="widget" aria-label="좌석 시야 미리보기">
+  <header class="widget-header"><h1 id="title">시야 미리보기</h1><span class="brand">SIGHTCHECK</span></header>
+  <div id="view" class="view"><div id="scene" class="scene" hidden></div><div id="labels" class="labels" aria-hidden="true"></div><div id="view-content"></div></div>
+  <div id="details" aria-live="polite"></div>
+</article>`;
+const $ = id => document.getElementById(id);
+
+const panel = (title, message, action = '') => `<div class="view-panel"><h2>${esc(title)}</h2>${message ? `<p>${esc(message)}</p>` : ''}${action}</div>`;
+const footnote = text => `<p class="footnote">${esc(text)}</p>`;
+const MODEL_NOTE = '도면 치수로 계산한 예상 시야예요. 앞사람과 연출 변경은 반영되지 않아요.';
+
+function render() {
+  if (stopped) return;
+  const sceneVisible = selected !== null && !showPhoto && viewer && !viewer.unavailable;
+  $('scene').hidden = !sceneVisible;
+  $('labels').replaceChildren();
+  if (selected === null) {
+    $('title').textContent = '시야 미리보기';
+    $('view-content').innerHTML = panel('좌석을 골라 주세요', '선택한 좌석의 시야를 미리 보여드려요.');
+    $('details').innerHTML = '';
+    return;
   }
-  if(visible.length>400){const p=document.createElement('p');p.className='map-caption';p.textContent='지도는 첫 400석을 표시합니다. 목록에서 전체 공개 좌석을 선택할 수 있습니다.';map.append(p);}
-  markMap();
+  const pair = comparison !== null;
+  $('title').textContent = pair ? '시야 비교' : seatTitle(seats[selected]);
+  if (showPhoto) return renderPhoto();
+  viewer.setView({selected, comparison, layout: LAYOUT, mode: 'seat', eyeHeight: EYE_HEIGHT, targetId, overlay: false});
+  $('view-content').innerHTML = viewer.unavailable
+    ? panel('이 브라우저에서는 3D를 볼 수 없어요', '아래 계산 결과는 그대로 볼 수 있어요.')
+    : pair
+      ? `<span class="divider"></span><span class="tag">A · ${esc(seatTitle(seats[selected]))}</span><span class="tag tag-b">B · ${esc(seatTitle(seats[comparison]))}</span>`
+      : '<span class="tag">예상 시야</span><span class="drag-hint">드래그해서 둘러보기</span>';
+  const actions = comparing
+    ? `<button type="button" class="button-outline" data-action="end-compare">비교 끝내기</button><span class="hint">${pair ? '좌석도에서 다른 좌석을 누르면 B가 바뀌어요.' : '좌석도에서 비교할 좌석을 눌러 주세요.'}</span>`
+    : `<button type="button" class="button-outline" data-action="compare">다른 좌석과 비교</button>${photoFor(selected) ? '<button type="button" class="button-text" data-action="photo">현장 사진 보기</button>' : ''}`;
+  $('details').innerHTML = (pair ? compareResult() : singleResult()) + `<div class="actions">${actions}</div>` + footnote(MODEL_NOTE);
 }
-function markMap(){document.querySelectorAll('.seat-dot').forEach(b=>{const i=Number(b.dataset.index);b.classList.toggle('selected',i===selected);b.classList.toggle('compared',i===comparison);b.setAttribute('aria-pressed',String(i===selected));});}
-function update() {
-  if(stopped)return;
-  viewer.setView({selected,comparison,layout:'theatre',mode:'seat',eyeHeight,targetId,overlay:document.querySelector('#overlay').checked});
-  document.querySelector('#height-value').textContent=`${eyeHeight.toFixed(2)}m`;document.querySelector('#seat-select').value=String(selected);
-  document.querySelector('#view-title').textContent=`${seats[selected].label}${comparison!==null?` / ${seats[comparison].label}`:''}의 시야`;
-  document.querySelector('#clear').hidden=comparison===null;document.querySelector('#compare').textContent='다른 좌석과 비교';
-  const indices=[selected,...(comparison!==null?[comparison]:[])];
-  document.querySelector('#finding').innerHTML=indices.map(i=>{
-    const analysis=analyzeSightline(model,seats[i],'theatre',eyeHeight,targetId),causes=Object.keys(analysis.causes);
-    return `<article><span class="seat-chip">${esc(seats[i].label)}</span><strong>${causes.length?`${esc(causes.join(' · '))}에 ${esc(analysis.targetName)} 일부가 가립니다.`:'입력된 고정 구조물에 가리는 표본이 없습니다.'}</strong><p>대상 중심까지 ${analysis.distance}m · 표본 ${analysis.visible}% 가리지 않음</p></article>`;
-  }).join('')+'<p class="muted">표본 비율은 실제 화면 면적이나 좌석 평점이 아닙니다.</p>';
-  const photo=publication.evidence.find(e=>e.seatLabel===seats[selected].label && e.targetId===targetId);
-  const panel=document.querySelector('#photo-panel');panel.innerHTML=photo?`<details><summary>현장 대조 기록${Math.abs(photo.eyeHeightM-eyeHeight)>.001?' · 현재 눈높이와 다름':''}</summary><p>촬영 ${esc(photo.capturedAt)} · 눈높이 ${photo.eyeHeightM.toFixed(2)}m · ${esc(photo.lens)}</p>${photo.assetId?`<img class="evidence-photo" src="/api/v1/publications/${slug}/assets/${photo.assetId}" alt="${esc(seats[selected].label)}의 공개 승인된 현장 사진">`:'<p>현장 대조 기록이 있으며 사진 공개는 승인되지 않았습니다.</p>'}<p class="muted">담당자의 비교 기록이며 자동 정확도 인증이 아닙니다.</p></details>`:'<p class="muted">이 좌석의 현장 대조 기록이 공개되어 있지 않습니다.</p>';
-  markMap();
+
+function singleResult() {
+  const result = analysis(selected);
+  return `<section class="result"><p class="score"><span class="score-value">${result.visible}%</span><span class="score-suffix">가 보여요</span></p>
+    <div class="meter" role="meter" aria-label="보이는 비율" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${result.visible}"><span style="width:${result.visible}%"></span></div>
+    <p class="description">${esc(describeView(result))}</p></section>`;
 }
-window.addEventListener('message',event=>{
-  if(!publication || stopped || event.source!==window.parent || ![location.origin,...publication.allowedOrigins].includes(event.origin))return;
-  const data=event.data;if(!data || data.namespace!=='sightcheck' || data.version!==1 || data.publicationId!==slug)return;
-  if(data.type==='select-seat'){
-    const label=data.seatLabel || publication.seatMapping.find(m=>m.externalId===data.externalId)?.seatLabel;
-    const index=seats.findIndex(s=>s.label===label);if(index>=0){comparePick=false;choose(index);}else announce('selection-unavailable');
+
+function compareResult() {
+  const row = (letter, index) => {
+    const result = analysis(index);
+    return `<div class="compare-row"><div><h2>${letter} · ${esc(seatTitle(seats[index]))}</h2><p>${esc(describeView(result))}</p></div><span class="compare-value">${result.visible}%</span></div>`;
+  };
+  return `<section class="result result-compare">${row('A', selected)}${row('B', comparison)}</section>`;
+}
+
+function renderPhoto() {
+  const photo = photoFor(selected);
+  $('view-content').innerHTML = `<img class="photo" src="/api/v1/publications/${encodeURIComponent(slug)}/assets/${encodeURIComponent(photo.assetId)}" alt="${esc(seatTitle(seats[selected]))}에서 찍은 현장 사진"><span class="tag">현장 사진</span>`;
+  $('details').innerHTML = `<section class="result result-photo"><p class="description">이 좌석에서 직접 찍은 사진이에요.</p><p class="meta">${esc(photoMeta(photo))}</p></section>
+    <div class="actions"><button type="button" class="button-outline" data-action="back-to-3d">3D 시야로 돌아가기</button></div>${footnote('담당자가 3D 시야와 비교한 사진이에요. 정확도를 보증하지는 않아요.')}`;
+}
+
+// Each blocking obstacle's name sits over the part of the target it hides,
+// like the "2층 난간" label in the design. The anchor is the on-screen centre
+// of that obstacle's blocked samples: an obstacle's own centre can fall
+// outside the view (e.g. a rail just below a balcony seat's eye line).
+// Re-placed after every 3D render because dragging moves the camera.
+function placeLabels() {
+  const layer = $('labels');
+  layer.replaceChildren();
+  if (selected === null || showPhoto || viewer.unavailable) return;
+  const sides = [['A', selected], ...(comparison !== null ? [['B', comparison]] : [])];
+  const height = $('view').clientHeight;
+  for (const [side, index] of sides) {
+    for (const name of Object.keys(analysis(index).causes)) {
+      const points = analysis(index).samples.filter(s => s.cause === name).map(s => viewer.project([s.x, s.y, s.z], side)).filter(Boolean);
+      if (!points.length) continue;
+      const x = points.reduce((sum, p) => sum + p.x, 0) / points.length;
+      const y = points.reduce((sum, p) => sum + p.y, 0) / points.length;
+      if (y < 12 || y > height - 12) continue;
+      const label = document.createElement('span');
+      label.className = 'obstacle-label';
+      label.textContent = name;
+      label.style.left = `${Math.min(Math.max(x, points[0].left + 48), points[0].left + points[0].width - 48)}px`;
+      label.style.top = `${y}px`;
+      layer.append(label);
+    }
   }
+}
+
+app.addEventListener('click', event => {
+  const action = event.target.closest('[data-action]')?.dataset.action;
+  if (action === 'compare') {comparing = true; comparison = null;}
+  else if (action === 'end-compare') {if (comparison !== null) selected = comparison; comparison = null; comparing = false;}
+  else if (action === 'photo') showPhoto = true;
+  else if (action === 'back-to-3d') showPhoto = false;
+  else if (action === 'retry') return location.reload();
+  else return;
+  render();
 });
-async function checkPublication() {
-  if(stopped || !publication || document.hidden)return;
-  try{const response=await fetch(`/api/v1/publications/${slug}`);if(response.status===410||response.status===404){const data=await response.json();stop(data.error);}}catch{}
+
+function choose(index) {
+  if (stopped || !seats[index]) return;
+  showPhoto = false;
+  if (comparing && selected !== null) {
+    if (index === selected) return;
+    comparison = index; metric('compare');
+  } else selected = index;
+  render();
+  announce('seat-changed', {seatLabel: seats[index].label});
 }
-const timer=setInterval(checkPublication,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkPublication();});
-window.addEventListener('pagehide',()=>{clearInterval(timer);viewer?.destroy();});
+
+function stop(message) {
+  stopped = true;
+  viewer?.destroy();
+  $('title').textContent = '시야 미리보기';
+  $('scene').hidden = true;
+  $('labels').replaceChildren();
+  $('view-content').innerHTML = panel('지금은 시야를 볼 수 없어요', message, '<button type="button" class="button-outline" data-action="retry">다시 확인</button>');
+  $('details').innerHTML = '';
+  announce('unavailable');
+}
+
+async function load() {
+  if (!slug) return stop('공연 측에서 받은 시야 안내 주소로 열어 주세요.');
+  $('view-content').innerHTML = panel('시야를 불러오고 있어요', '');
+  try {
+    const response = await fetch(`/api/v1/publications/${encodeURIComponent(slug)}`);
+    const data = await response.json();
+    if (!response.ok) {
+      const error = new Error(data.error);
+      error.status = response.status;
+      throw error;
+    }
+    publication = data.publication;
+    model = validateModel(publication.model);
+    seats = getSeats(model);
+    targetId = model.activeTargetId;
+    viewer = new VenueViewer($('scene'), () => {});
+    if (viewer.unavailable) $('scene').replaceChildren();
+    else {viewer.onRender = placeLabels; viewer.rebuild(model, LAYOUT);}
+    const preset = new URLSearchParams(location.search).get('seat');
+    const index = preset ? seats.findIndex(s => s.label === preset) : -1;
+    if (index >= 0) selected = index;
+    render();
+    metric('view');
+    announce('ready', {seatLabels: seats.map(s => s.label)});
+    reportHeight();
+  } catch (error) {
+    stop(error.status === 404 || error.status === 410 ? '공연 측에서 시야 안내를 잠시 멈췄어요.\n좌석 선택과 예매는 그대로 할 수 있어요.' : '시야 정보를 불러오지 못했어요. 잠시 후 다시 확인해 주세요.');
+  }
+}
+
+window.addEventListener('message', event => {
+  if (!publication || stopped || event.source !== window.parent || ![location.origin, ...publication.allowedOrigins].includes(event.origin)) return;
+  const data = event.data;
+  if (!data || data.namespace !== 'sightcheck' || data.version !== 1 || data.publicationId !== slug || data.type !== 'select-seat') return;
+  const label = data.seatLabel || publication.seatMapping.find(m => m.externalId === data.externalId)?.seatLabel;
+  const index = seats.findIndex(s => s.label === label);
+  if (index >= 0) choose(index);
+  else announce('selection-unavailable');
+});
+
+// The host page sizes the iframe from this message, so the widget never
+// shows an inner scrollbar when its state changes height.
+const reportHeight = () => announce('resize', {height: Math.ceil(document.querySelector('.widget').getBoundingClientRect().height)});
+new ResizeObserver(reportHeight).observe(document.querySelector('.widget'));
+
+async function checkPublication() {
+  if (stopped || !publication || document.hidden) return;
+  try {
+    const response = await fetch(`/api/v1/publications/${encodeURIComponent(slug)}`);
+    if (response.status === 410 || response.status === 404) stop('공연 측에서 시야 안내를 잠시 멈췄어요.\n좌석 선택과 예매는 그대로 할 수 있어요.');
+  } catch {}
+}
+const timer = setInterval(checkPublication, 15000);
+document.addEventListener('visibilitychange', () => {if (!document.hidden) checkPublication();});
+window.addEventListener('pagehide', () => {clearInterval(timer); viewer?.destroy();});
 load();

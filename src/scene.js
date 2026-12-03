@@ -304,6 +304,20 @@ export class VenueViewer {
     this.canvas.dataset.renderCount = String(this.renderCount);
     this.canvas.dataset.renderMs = this.lastRenderMs.toFixed(1);
     this.onStatus(`3D 준비됨 · 모델 v${this.model.version}`);
+    this.onRender?.();
+  }
+  // Where a world point lands in the container (CSS px) after the last render,
+  // so pages can place HTML labels over the canvas. side 'B' is the right half
+  // in comparison view. Returns null for points behind the camera.
+  project(position, side = 'A') {
+    if (this.unavailable || !this.renderWidth) return null;
+    const compare = this.view.comparison != null && this.view.mode !== 'overview';
+    const half = Math.floor(this.renderWidth / 2);
+    const left = compare && side === 'B' ? half : 0;
+    const width = !compare ? this.renderWidth : side === 'B' ? this.renderWidth - half : half;
+    const point = new THREE.Vector3(...position).project(side === 'B' ? this.cameraB : this.camera);
+    if (point.z < -1 || point.z > 1) return null;
+    return {x: left + (point.x + 1) / 2 * width, y: (1 - point.y) / 2 * this.renderHeight, left, width};
   }
   downloadImage() {
     if (this.unavailable) return;

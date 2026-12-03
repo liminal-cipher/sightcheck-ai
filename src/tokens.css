@@ -1,0 +1,50 @@
+/*
+ * Design tokens synced from the Figma file "[SightCheck] UI Design".
+ * Colors: variable collection "Color/Light" (light theme only; the Dark
+ * collection exists in Figma but is intentionally unused).
+ * Type: the file's local text styles. Update both sides together.
+ */
+@import url('https://fonts.googleapis.com/css2?family=Hahmlet:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap');
+
+:root {
+  --color-bg: #ffffff;
+  --color-surface: #f5f5f5;
+  --color-surface-2: #ebebeb;
+  --color-border: #dedede;
+  --color-text: #111111;
+  --color-text-muted: #666666;
+  --color-accent: #b0122c;
+  --color-on-accent: #ffffff;
+  --color-seat-compared: #0e6b75;
+  --color-success: #186a42;
+  --color-success-soft: #dfeae5;
+  --color-warning: #85520a;
+  --color-warning-soft: #eee7dd;
+  --color-danger: #ae3a0b;
+  --color-danger-soft: #f4e3dd;
+  --color-primary: #111111;
+  --color-on-primary: #ffffff;
+  --color-overlay: rgb(0 0 0 / 55%);
+  --color-on-overlay: #ffffff;
+
+  --font-serif: 'Hahmlet', 'Noto Serif KR', serif;
+  --font-sans: 'IBM Plex Sans KR', 'Malgun Gothic', system-ui, sans-serif;
+
+  /* Text styles: use `font` plus the matching `letter-spacing`. */
+  --type-display: 500 44px/52px var(--font-serif);
+  --tracking-display: -0.015em;
+  --type-h1: 500 32px/40px var(--font-serif);
+  --tracking-h1: -0.01em;
+  --type-h2: 500 22px/30px var(--font-serif);
+  --tracking-h2: -0.005em;
+  --type-h3: 600 16px/24px var(--font-sans);
+  --tracking-h3: 0;
+  --type-body: 400 15px/24px var(--font-sans);
+  --type-body-small: 400 13px/20px var(--font-sans);
+  --type-label: 500 11px/16px var(--font-sans);
+  --tracking-label: 0.08em;
+  --type-button: 500 14px/20px var(--font-sans);
+  --tracking-button: 0.01em;
+  --type-numeral: 400 40px/44px var(--font-serif);
+  --tracking-numeral: -0.02em;
+}
