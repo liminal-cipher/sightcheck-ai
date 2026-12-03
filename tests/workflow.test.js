@@ -28,6 +28,7 @@ test('publication only exposes selected seats and approved data; edit and stop r
   const {repository,project,event}=await fixture();
   const saved=(await repository.updateEvent(event.id,{expectedRevision:1,sessionLabel:'10월 2일 19시'})).event;
   const {publication}=await repository.publish(event.id,demoInput(saved));
+  assert.deepEqual(publication.seatLabels,['C3','D3']);
   const data=(await repository.publication(publication.slug)).publication;
   assert.deepEqual(data.model.seats.map(s=>s.label),['C3','D3']);assert.equal(data.reviewer,undefined);assert.equal(data.stats,undefined);
   const loaded=(await repository.getProject(project.id)).project.events[0],model=structuredClone(loaded.model);model.obstacles[0].size[1]=.5;

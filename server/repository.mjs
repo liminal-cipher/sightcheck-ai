@@ -148,7 +148,7 @@ export class Repository {
     const publication={slug:randomUUID(),eventId:id,projectId:project.id,active:true,model,modelHash:hash,eventName:event.name,sessionLabel:event.sessionLabel,sourceRevision:event.revision,mode:input.mode,reviewer,allowedOrigins,evidence,
       seatMapping:event.seatMapping.filter(m=>selected.includes(m.seatLabel)),publishedAt:now(),stats:{view:0,compare:0,ticket_out:0}};
     s.publications.push(publication);
-    const summary={slug:publication.slug,modelHash:hash,sessionLabel:event.sessionLabel,publishedAt:publication.publishedAt,mode:publication.mode,stale:false,viewerUrl:`/viewer.html?publication=${publication.slug}`,embedUrl:`/viewer.html?publication=${publication.slug}`};
+    const summary={slug:publication.slug,modelHash:hash,sessionLabel:event.sessionLabel,publishedAt:publication.publishedAt,mode:publication.mode,seatLabels:[...selected],stale:false,viewerUrl:`/viewer.html?publication=${publication.slug}`,embedUrl:`/viewer.html?publication=${publication.slug}`};
     event.publication=summary;this.touch(project,event);return {event,publication:summary};
   });}
   unpublish(id,input) {return this.transact(s=> {
