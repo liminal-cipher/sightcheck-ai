@@ -1,0 +1,29 @@
+/* Gray booking-site wireframe around the widget (Figma "좌석 선택" frame 11:70).
+   Its grays are intentionally not design tokens: they stand for someone else's site.
+   Unlike the Figma frame, the checkout box sits under the seat map so the whole
+   page fits a laptop screen (about 680 px tall) without scrolling. */
+* { box-sizing: border-box; }
+body { margin: 0; background: #f2f2f2; color: #737373; font: var(--type-body); font-synthesis: none; -webkit-font-smoothing: antialiased; }
+h1, p { margin: 0; }
+.site-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 32px; background: #fff; border-bottom: 1px solid #dbdbdb; color: #8c8c8c; }
+.site-name { font: var(--type-h3); }
+.site-steps { font: var(--type-body-small); }
+.site-steps span { margin: 0 12px; }
+.site-body { display: flex; align-items: flex-start; gap: 24px; padding: 24px 32px; }
+.left-column { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.seat-card { display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #fff; border: 1px solid #dbdbdb; }
+.seat-card h1 { font: var(--type-h3); }
+.stage { padding: 8px 0; background: #e0e0e0; color: #808080; text-align: center; font: var(--type-label); letter-spacing: var(--tracking-label); }
+.seat-grid { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 20px 0; }
+.seat-row { display: flex; gap: 6px; }
+.seat { position: relative; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 3px; background: #ccc; cursor: pointer; }
+.seat::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; z-index: 1; transform: translateX(-50%); padding: 4px 8px; background: #111; color: #fff; font: var(--type-label); letter-spacing: var(--tracking-label); white-space: nowrap; opacity: 0; pointer-events: none; }
+.seat:hover::after, .seat:focus-visible::after { opacity: 1; }
+.seat:hover { background: #b3b3b3; }
+.seat[aria-pressed="true"] { background: var(--color-accent); }
+.seat:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+.status:empty { display: none; }
+.status { font: var(--type-body-small); }
+.right-column { flex: none; width: 460px; }
+.checkout { display: flex; flex-direction: column; gap: 12px; padding: 20px; background: #fff; border: 1px solid #dbdbdb; }
+.checkout button { padding: 12px 0; border: 0; background: #b3b3b3; color: #fff; font: var(--type-button); letter-spacing: var(--tracking-button); }
