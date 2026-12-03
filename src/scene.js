@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { getSeats, getObstacles, eyePosition, analyzeSightline, getTarget, targetQuaternion } from './model.js';
 
-const color = { seat: '#65544e', mint: '#c7ef7b', wood: '#55403a', dark: '#171820', rail: '#343b47' };
+// Neutral grays follow the 3D placeholders in the Figma file; red (color/accent)
+// marks only the selected seat, teal (color/seat-compared) the compared one.
+const color = { seat: '#5c5c5e', selected: '#b0122c', compared: '#0e6b75', wood: '#55403a', dark: '#171820', rail: '#343b47', backdrop: '#2a2a2d' };
 
 export class VenueViewer {
   constructor(container, onStatus) {
@@ -10,8 +12,8 @@ export class VenueViewer {
     this.view = { selected: 12, comparison: null, layout: 'theatre', mode: 'seat', eyeHeight: 1.2, overlay: false };
     this.yaw = 0; this.pitch = 0; this.renderCount = 0;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#151922');
-    this.scene.fog = new THREE.Fog('#151922', 22, 44);
+    this.scene.background = new THREE.Color(color.backdrop);
+    this.scene.fog = new THREE.Fog(color.backdrop, 22, 44);
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.05, 60);
     this.cameraB = this.camera.clone();
     try {
@@ -105,7 +107,7 @@ export class VenueViewer {
     const stageHeight = model.stageHeight ?? 0.6;
     const floorHeight = Math.max(8.5, ...this.seats.map(s => s.floor + 3));
     this.camera.far = this.cameraB.far = Math.max(60, endZ * 3);
-    this.scene.fog = new THREE.Fog('#151922', Math.max(22,endZ+5), Math.max(44,endZ*3));
+    this.scene.fog = new THREE.Fog(color.backdrop, Math.max(22,endZ+5), Math.max(44,endZ*3));
     this.box(root, [venueWidth, 0.24, endZ + 6], [0, -0.13, (endZ - 6) / 2], floor);
     if (model.schemaVersion === 2) {
       // Row platforms are a stylized visual envelope, not unmeasured architectural reconstruction.
@@ -163,34 +165,30 @@ export class VenueViewer {
     const all=[...this.seats.map(s=>[s.x,s.floor,s.z]),...model.targets.map(t=>t.position)],xs=all.map(p=>p[0]),zs=all.map(p=>p[2]);
     const minX=Math.min(...xs)-7,maxX=Math.max(...xs)+7,minZ=Math.min(...zs)-8,maxZ=Math.max(...zs)+7;
     const span=Math.max(maxX-minX,maxZ-minZ,18),maxY=Math.max(...this.seats.map(s=>s.floor+3),...model.targets.map(t=>t.position[1]+t.size[1]/2),8);
-    this.camera.far=this.cameraB.far=span*5;this.scene.fog=new THREE.Fog('#151922',span*1.5,span*4);
-    root.add(new THREE.HemisphereLight('#eef2df','#242b42',2.5));
-    const light=new THREE.DirectionalLight('#fff3df',3.4);light.position.set(-span/3,maxY+8,span/3);root.add(light);
-    this.box(root,[maxX-minX,.2,maxZ-minZ],[(minX+maxX)/2,-.15,(minZ+maxZ)/2],this.material('#252b32'));
+    this.camera.far=this.cameraB.far=span*5;this.scene.fog=new THREE.Fog(color.backdrop,span*1.5,span*4);
+    root.add(new THREE.HemisphereLight('#ffffff','#3a3a3a',2.2));
+    const light=new THREE.DirectionalLight('#ffffff',2.6);light.position.set(-span/3,maxY+8,span/3);root.add(light);
+    this.box(root,[maxX-minX,.2,maxZ-minZ],[(minX+maxX)/2,-.15,(minZ+maxZ)/2],this.material('#3d3c3d'));
     if(model.venueType!=='stadium') {
-      const wall=this.material('#252630');
+      const wall=this.material('#262628');
       this.box(root,[.2,maxY,maxZ-minZ],[minX,maxY/2,(minZ+maxZ)/2],wall);
       this.box(root,[.2,maxY,maxZ-minZ],[maxX,maxY/2,(minZ+maxZ)/2],wall);
       this.box(root,[maxX-minX,maxY,.2],[(minX+maxX)/2,maxY/2,minZ],wall);
     }
     // These platforms are a visual envelope; only registered obstacles decide occlusion.
     for(const s of this.seats) {
-      if(s.floor>0)this.box(root,[1,Math.max(.08,s.floor),1.25],[s.x,s.floor/2-.04,s.z],this.material('#30353b'));
+      if(s.floor>0)this.box(root,[1,Math.max(.08,s.floor),1.25],[s.x,s.floor/2-.04,s.z],this.material('#333335'));
     }
+    // Targets are plain flat planes (no painted text): the widget names what
+    // blocks the view in HTML, which stays sharp at any size.
     for(const t of model.targets) {
-      const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=512;
-      const ctx=canvas.getContext('2d'),horizontal=Math.abs(t.rotation[0])>45;
-      ctx.fillStyle=horizontal?'#3e7654':model.venueType==='cinema'?'#d7ddd8':'#294d43';ctx.fillRect(0,0,1024,512);
-      ctx.strokeStyle=horizontal?'#dbe9cf':'#a6c6b3';ctx.lineWidth=5;ctx.strokeRect(20,20,984,472);
-      ctx.beginPath();ctx.moveTo(512,20);ctx.lineTo(512,492);ctx.stroke();
-      if(horizontal){ctx.beginPath();ctx.arc(512,256,65,0,Math.PI*2);ctx.stroke();}
-      ctx.fillStyle=horizontal?'#edf7e7':model.venueType==='cinema'?'#37574b':'#c1dfae';ctx.font='36px sans-serif';ctx.textAlign='center';ctx.fillText(t.name,512,105);
-      const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
-      const plane=new THREE.Mesh(new THREE.PlaneGeometry(...t.size),new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide}));
+      const horizontal=Math.abs(t.rotation[0])>45;
+      const fill=horizontal?'#6e6e6e':model.venueType==='cinema'?'#d4d4d4':'#8c8c8c';
+      const plane=new THREE.Mesh(new THREE.PlaneGeometry(...t.size),new THREE.MeshBasicMaterial({color:fill,side:THREE.DoubleSide,toneMapped:false}));
       plane.position.set(...t.position);plane.quaternion.copy(targetQuaternion(t));root.add(plane);
     }
     for(const obstacle of getObstacles(model,layout)) {
-      const mesh=this.box(root,obstacle.size,obstacle.position,this.material('#68685d',{metalness:.25,roughness:.5}));mesh.quaternion.copy(targetQuaternion({rotation:obstacle.rotation || [0,0,0]}));
+      const mesh=this.box(root,obstacle.size,obstacle.position,this.material('#141414',{roughness:.7}));mesh.quaternion.copy(targetQuaternion({rotation:obstacle.rotation || [0,0,0]}));
     }
     this.createSeats(root);this.overlay=new THREE.Group();root.add(this.overlay);this.schedule();
   }
@@ -225,7 +223,7 @@ export class VenueViewer {
       }
       root.add(mesh); this.seatInstances.push(mesh);
     }
-    const frame = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.4, 0.3), this.material('#252932'), this.seats.length);
+    const frame = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.4, 0.3), this.material('#2b2b2d'), this.seats.length);
     for (const seat of this.seats) {matrix.makeTranslation(seat.x, seat.floor + 0.2, seat.z); frame.setMatrixAt(seat.id, matrix);}
     root.add(frame);
   }
@@ -235,7 +233,7 @@ export class VenueViewer {
     this.view = {...this.view, ...view};
     if (changed) {this.yaw = 0; this.pitch = 0;}
     if (!this.unavailable && this.seatInstances) for (const mesh of this.seatInstances) {
-      for (const seat of this.seats) mesh.setColorAt(seat.id, new THREE.Color(seat.id === view.selected ? color.mint : seat.id === view.comparison ? '#b5a0ef' : color.seat));
+      for (const seat of this.seats) mesh.setColorAt(seat.id, new THREE.Color(seat.id === view.selected ? color.selected : seat.id === view.comparison ? color.compared : color.seat));
       mesh.instanceColor.needsUpdate = true;
     }
     this.updateOverlay(); this.schedule();
