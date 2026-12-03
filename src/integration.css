@@ -21,6 +21,8 @@ h1, p { margin: 0; }
 .seat:hover::after, .seat:focus-visible::after { opacity: 1; }
 .seat:hover { background: #b3b3b3; }
 .seat[aria-pressed="true"] { background: var(--color-accent); }
+.seat[data-compare="A"] { background: var(--color-seat-compared); }
+.seat[data-compare] { color: #fff; font: var(--type-label); }
 .seat:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
 .status:empty { display: none; }
 .status { font: var(--type-body-small); }

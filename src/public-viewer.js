@@ -115,10 +115,16 @@ function placeLabels() {
   }
 }
 
+// Tells the host page which seats are A and B so its own seat map can mark
+// both; {a: null, b: null} once comparing ends.
+const announceCompare = () => announce('compare-changed', comparing
+  ? {a: seats[selected].label, b: comparison === null ? null : seats[comparison].label}
+  : {a: null, b: null});
+
 app.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
-  if (action === 'compare') {comparing = true; comparison = null;}
-  else if (action === 'end-compare') {if (comparison !== null) selected = comparison; comparison = null; comparing = false;}
+  if (action === 'compare') {comparing = true; comparison = null; announceCompare();}
+  else if (action === 'end-compare') {if (comparison !== null) selected = comparison; comparison = null; comparing = false; announceCompare();}
   else if (action === 'photo') showPhoto = true;
   else if (action === 'back-to-3d') showPhoto = false;
   else if (action === 'retry') return location.reload();
@@ -135,6 +141,7 @@ function choose(index) {
   } else selected = index;
   render();
   announce('seat-changed', {seatLabel: seats[index].label});
+  if (comparing) announceCompare();
 }
 
 function stop(message) {
