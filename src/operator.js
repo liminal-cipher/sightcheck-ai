@@ -34,7 +34,16 @@ const textarea = (id, text, value = '', o = {}) => `<label class="field" for="${
 const selectField = (id, text, options, selected) => `<label class="field" for="${id}">${label(text)}<select class="input" id="${id}">${options.map(([v, t]) => `<option value="${escape(v)}" ${String(v) === String(selected) ? 'selected' : ''}>${escape(t)}</option>`).join('')}</select></label>`;
 // 12 → "12.0", 0.25 → "0.25"; computed values can carry float noise, so cap at 6 decimals.
 const metres = v => typeof v === 'number' && Number.isFinite(v) ? (Number.isInteger(v) ? v.toFixed(1) : String(Number(v.toFixed(6)))) : '';
-const measures = (prefix, text, values, names, help = '') => `<fieldset class="field">${`<legend class="label">${escape(text)}</legend>`}<div class="measures">${names.map((name, i) => `<label class="input affix" for="${prefix}-${i}"><span>${escape(name)}</span><input id="${prefix}-${i}" type="number" step="any" required value="${metres(values?.[i])}" aria-label="${escape(`${text} ${name}`)}"></label>`).join('')}</div>${help ? `<small class="help">${escape(help)}</small>` : ''}</fieldset>`;
+// o.nudge (e.g. 0.1) adds up/down arrow buttons; the arrow keys use the same
+// step. The buttons skip the tab order because the keys already cover them.
+const chevron = up => `<svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true"><path d="${up ? 'M0.5 4.5 4 1 7.5 4.5' : 'M0.5 0.5 4 4 7.5 0.5'}" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>`;
+const measureBox = (id, name, value, aria, nudge) => {
+  const body = `<span>${escape(name)}</span><input id="${id}" type="number" step="any" required value="${metres(value)}" aria-label="${escape(aria)}"${nudge ? ` min="0" data-nudge="${nudge}"` : ''}>`;
+  if (!nudge) return `<label class="input affix" for="${id}">${body}</label>`;
+  const arrow = (up, sign) => `<button type="button" tabindex="-1" data-nudge-for="${id}" data-delta="${sign * nudge}" aria-label="${escape(`${aria} ${nudge} ${up ? '올리기' : '내리기'}`)}">${chevron(up)}</button>`;
+  return `<div class="input affix has-stepper"><label class="affix-body" for="${id}">${body}</label><span class="stepper">${arrow(true, 1)}${arrow(false, -1)}</span></div>`;
+};
+const measures = (prefix, text, values, names, help = '', o = {}) => `<fieldset class="field">${`<legend class="label">${escape(text)}</legend>`}<div class="measures">${names.map((name, i) => measureBox(`${prefix}-${i}`, name, values?.[i], `${text} ${name}`, o.nudge)).join('')}</div>${help ? `<small class="help">${escape(help)}</small>` : ''}</fieldset>`;
 const check = (id, text, checked = false, required = false) => `<label class="check" for="${id}"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} ${required ? 'required' : ''}><span>${escape(text)}</span></label>`;
 const choices = (name, options, selected, className = '') => `<div class="choices ${className}">${options.map(([v, title, desc]) => `<label class="choice" for="${name}-${v}"><input type="radio" id="${name}-${v}" name="${name}" value="${v}" ${v === selected ? 'checked' : ''}><span class="choice-title">${escape(title)}</span>${desc ? `<span class="choice-desc">${escape(desc)}</span>` : ''}</label>`).join('')}</div>`;
 const radioValue = name => document.querySelector(`input[name="${name}"]:checked`)?.value || '';
@@ -159,6 +168,7 @@ function mount() {
   app.addEventListener('submit', handleSubmit);
   app.addEventListener('change', handleChange);
   app.addEventListener('input', handleInput);
+  app.addEventListener('keydown', handleKeydown);
   $('#dialog').addEventListener('close', () => { state.dialog = null; });
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && state.menu) { state.menu = null; renderMenu(); $('#crumb').focus(); } });
   window.addEventListener('beforeunload', event => {
@@ -257,7 +267,7 @@ function spacePanel() {
     ${field('event-name', '공연 이름', d.name, { required: true, max: 80 })}
     ${field('event-session', '적용 회차', d.sessionLabel === NO_SESSION ? '' : d.sessionLabel, { required: true, max: 120, placeholder: '예: 10월 8일 저녁 회차' })}
     <div class="field">${label('공간 종류')}${choices('venue-type', VENUE_TYPES, m.venueType || 'theatre', 'segmented')}</div>
-    ${measures('stage-size', '무대 크기 (m)', [m.stageWidth, m.stageDepth, m.stageHeight ?? .6], ['폭', '깊이', '바닥'])}
+    ${measures('stage-size', '무대 크기 (m)', [m.stageWidth, m.stageDepth, m.stageHeight ?? .6], ['폭', '깊이', '바닥'], '', { nudge: .1 })}
     <hr class="rule">
     <div class="stack tight">${label('도면')}<p>${escape(m.name)} · ${seats().length}석</p><div>${button('다른 도면 불러오기', 'open-import', 'outline compact')}</div></div>
   </div><div class="panel-actions">${submit('저장', 'primary grow')}</div></form>`;
@@ -845,6 +855,7 @@ async function handleClick(event) {
   const el = event.target.closest('button');
   if (!el || el.type === 'submit' || state.busy || state.loading) return;
   try {
+    if (el.dataset.nudgeFor) { nudge($(`#${el.dataset.nudgeFor}`), Number(el.dataset.delta)); return; }
     if (el.dataset.step) {
       captureForms(); state.step = el.dataset.step; state.view.mode = state.step === 'space' ? 'overview' : 'seat';
       renderEditor({ capture: false }); if (state.step === 'publish') await Promise.all([loadStats(), loadPublishedSeats()]); return;
@@ -953,6 +964,19 @@ async function handleChange(event) {
     else if (el.id === 'photo-file') await choosePhoto(el.files[0]);
     else if (el.id === 'model-file' && el.files[0]?.size > 5_000_000) throw new Error('모델 파일은 5MB 이하로 골라 주세요.');
   } catch (error) { notify(error.message); }
+}
+// Steps from the typed value (an empty box counts as 0) and never goes below
+// 0; firing "input" lets the form count as changed like typing does.
+function nudge(input, delta) {
+  if (!input) return;
+  const now = Number(input.value), base = input.value.trim() && Number.isFinite(now) ? now : 0;
+  input.value = metres(Math.max(0, Number((base + delta).toFixed(6))));
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function handleKeydown(event) {
+  const input = event.target;
+  if (!input.dataset?.nudge || !['ArrowUp', 'ArrowDown'].includes(event.key) || state.busy || state.loading) return;
+  event.preventDefault(); nudge(input, (event.key === 'ArrowUp' ? 1 : -1) * Number(input.dataset.nudge));
 }
 function handleInput(event) {
   const form = event.target.closest('form');
