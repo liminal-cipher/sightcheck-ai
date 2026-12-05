@@ -368,7 +368,7 @@ function publishPanel() {
   return `<form class="panel" id="publish-form"><div class="panel-body"><h2 class="panel-title">게시</h2>
     ${publication?.stale ? '<p class="note warn">배치나 회차가 바뀌어서 게시가 멈췄어요. 다시 게시하면 새 링크가 나와요.</p>' : ''}
     ${live ? '<p class="muted small">다시 게시하면 지금 링크는 더 쓸 수 없고 새 링크가 나와요.</p>' : ''}
-    <div class="field">${label('공개 방식')}${choices('publication-mode', [['reviewed', '대조한 좌석만 공개', '사진과 일치한 좌석만 관객에게 보여요.'], ['demo', '검수 전 시연으로 공개', '관객 화면에 ‘시연’이라고 표시돼요.']], 'reviewed')}</div>
+    <div class="field">${label('공개 방식')}${choices('publication-mode', [['reviewed', '사진 확인 마친 좌석으로 공개', '고른 좌석 모두 ‘대조’에서 사진과 일치해야 게시돼요.'], ['demo', '검수 전 시연으로 공개', '관객 화면에 ‘시연’이라고 표시돼요.']], 'reviewed')}</div>
     ${field('publication-reviewer', '게시 책임자', '', { required: true, max: 80, placeholder: '이름을 적어 주세요' })}
     ${field('publication-origins', '위젯을 넣을 예매 사이트', '', { placeholder: 'https://tickets.example.com', help: '여러 곳이면 쉼표로 나눠 적어 주세요.' })}
     <hr class="rule">
@@ -383,7 +383,7 @@ function publishedPanel(publication) {
   const iframe = `<iframe src="${embedUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" title="좌석 시야 미리보기" width="460" height="560" style="border:0" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
   const stats = state.stats.get(state.event.id) || state.event.stats || {};
   return `<div class="panel"><div class="panel-body"><h2 class="panel-title">게시했어요</h2>
-    <p class="muted small">${escape(shortDate(publication.publishedAt))} 게시 · ${publication.mode === 'demo' ? '검수 전 시연' : '대조한 좌석만 공개'}</p>
+    <p class="muted small">${escape(shortDate(publication.publishedAt))} 게시 · ${publication.mode === 'demo' ? '검수 전 시연' : '사진 확인 마친 좌석'}</p>
     <div class="field">${label('관객용 링크')}<div class="copy-row"><input class="input" id="viewer-url" readonly value="${escape(viewerUrl)}" aria-label="관객용 링크">${button('복사', 'copy-viewer', 'outline compact')}</div></div>
     <div class="field">${label('예매 사이트에 넣을 코드')}<textarea class="input code" id="embed-code" readonly rows="3" aria-label="예매 사이트에 넣을 코드">${escape(iframe)}</textarea><div>${button('코드 복사', 'copy-embed', 'outline compact')}</div></div>
     <hr class="rule">
