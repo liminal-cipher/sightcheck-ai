@@ -2,7 +2,7 @@ import './tokens.css';
 import './operator.css';
 import * as Model from './model.js';
 import { VenueViewer } from './scene.js';
-import { seatTitle, photoMeta, formatDate } from './widget-copy.js';
+import { seatTitle, photoMeta, formatDate, hasFinalConsonant } from './widget-copy.js';
 
 // Operator studio (Figma page "03 운영자 스튜디오"): top bar with a show switcher,
 // a step rail, the 3D view over a seat map, and an inspector whose one 저장
@@ -497,7 +497,20 @@ function photoPicker(photo) {
   if (photo?.dataUrl) return `<img class="thumb" src="${escape(photo.dataUrl)}" alt=""><span class="file-info"><span>${escape(photo.name)}</span><small>JPEG · ${(photo.bytes / 1_000_000).toFixed(1)}MB</small></span>${pick('다시 고르기')}`;
   return `<span class="file-info"><span>${photo?.error ? escape(photo.error) : '사진을 골라 주세요'}</span><small>JPEG·PNG·WebP · 올릴 때 1.5MB 이하 JPEG로 바뀌어요</small></span>${pick('사진 고르기')}`;
 }
+// Deleting and stopping a publication act at once, so each asks first.
+function confirmView(kind) {
+  const m = draft().model, stops = livePublication() ? ' 게시 중인 위젯은 배치가 바뀌어서 멈춰요.' : '';
+  const object = name => `‘${name}’${hasFinalConsonant(name) ? '을' : '를'}`;
+  const [title, message, action, text] = kind === 'delete-obstacle'
+    ? [`${object(obstacles(m).find(o => o.id === state.obstacleId)?.name || '이 설치물')} 지울까요?`, `지우면 바로 저장돼요.${stops}`, 'confirm-delete-obstacle', '삭제']
+    : kind === 'delete-target'
+      ? [`${object(targets(m).find(t => t.id === state.targetId)?.name || '이 관람대상')} 지울까요?`, `지우면 바로 저장돼요.${stops}`, 'confirm-delete-target', '삭제']
+      : ['게시를 멈출까요?', '관객 위젯에는 시야 안내를 멈췄다는 말만 나와요. 다시 게시하면 새 링크가 나와요.', 'confirm-unpublish', '게시 중지'];
+  return `<div class="stack"><h2 class="dialog-title">${escape(title)}</h2><p class="muted">${escape(message)}</p>
+    <div class="dialog-actions">${button('취소', 'close-dialog', 'text muted')}${button(text, action, 'primary')}</div></div>`;
+}
 function dialogView(kind) {
+  if (['delete-obstacle', 'delete-target', 'unpublish'].includes(kind)) return confirmView(kind);
   if (kind === 'project') return projectForm({ dialog: true });
   if (kind === 'event') return eventForm({ dialog: true });
   if (kind === 'import') return `<form id="import-form" class="stack"><h2 class="dialog-title">다른 도면 불러오기</h2><p class="muted small">도면 변환 도구에서 내려받은 모델 파일을 고르거나, 내용을 붙여 넣어 주세요.</p><label class="field" for="model-file">${label('모델 파일')}<input class="input" id="model-file" type="file" accept=".json,application/json"></label>${textarea('model-json', '또는 모델 내용 붙여 넣기', '', { rows: 4 })}<p class="note warn">불러오면 이 공연의 좌석과 설치물이 바뀌어요. 바뀐 좌석은 현장 대조를 다시 해야 해요.</p><a class="link" href="/index.html" target="_blank" rel="noopener">도면 변환 도구 열기 ↗</a><div class="dialog-actions">${button('취소', 'close-dialog', 'text muted')}${submit('불러와서 저장')}</div></form>`;
@@ -927,9 +940,10 @@ async function handleClick(event) {
         m.targets.push(item); state.targetId = item.id; draft().pending.delete('target-form'); forgetFields('target-');
       }
       applyModel(m); renderEditor({ capture: false }); toast('추가했어요. 이름과 크기를 적고 저장해 주세요.');
-    } else if (action === 'delete-obstacle' || action === 'delete-target') {
-      captureForms(); const m = model3(draft().model);
-      if (action === 'delete-obstacle') { m.obstacles = m.obstacles.filter(o => o.id !== state.obstacleId); state.obstacleId = ''; draft().pending.delete('obstacle-form'); forgetFields('obstacle-'); }
+    } else if (['delete-obstacle', 'delete-target', 'unpublish'].includes(action)) openDialog(action);
+    else if (action === 'confirm-delete-obstacle' || action === 'confirm-delete-target') {
+      closeDialog(); captureForms(); const m = model3(draft().model);
+      if (action === 'confirm-delete-obstacle') { m.obstacles = m.obstacles.filter(o => o.id !== state.obstacleId); state.obstacleId = ''; draft().pending.delete('obstacle-form'); forgetFields('obstacle-'); }
       else {
         if (m.targets.length < 2) throw new Error('관람대상은 하나 이상 있어야 해요.');
         m.targets = m.targets.filter(t => t.id !== state.targetId);
@@ -946,7 +960,8 @@ async function handleClick(event) {
       const input = document.getElementById(action === 'copy-viewer' ? 'viewer-url' : 'embed-code');
       try { await navigator.clipboard.writeText(input.value); toast('복사했어요.'); }
       catch { input.focus(); input.select(); toast('자동 복사가 안 돼요. 선택된 내용을 직접 복사해 주세요.'); }
-    } else if (action === 'unpublish') await mutation(async () => {
+    } else if (action === 'confirm-unpublish') await mutation(async () => {
+      closeDialog();
       const result = await api(`/events/${pathId(state.event.id)}/unpublish`, { method: 'POST', body: { expectedRevision: state.event.revision } }); await acceptEvent(result.event);
     }, '게시를 멈췄어요.');
     else if (action === 'logout') await mutation(async () => {
