@@ -29,21 +29,23 @@ let preview, previewKey = '', photoSequence = 0, toastTimer;
 
 // ---- markup helpers ---------------------------------------------------------
 const label = text => `<span class="label">${escape(text)}</span>`;
-const field = (id, text, value = '', o = {}) => `<label class="field" for="${id}">${label(text)}<input class="input" id="${id}" type="${o.type || 'text'}" value="${escape(value)}" ${o.required ? 'required' : ''} ${o.max ? `maxlength="${o.max}"` : ''} ${o.type === 'number' ? 'step="any"' : ''} ${o.placeholder ? `placeholder="${escape(o.placeholder)}"` : ''} ${o.readonly ? 'readonly' : ''}>${o.help ? `<small class="help">${escape(o.help)}</small>` : ''}</label>`;
+const field = (id, text, value = '', o = {}) => `<label class="field" for="${id}">${label(text)}${o.nudge ? '<span class="input stepper-box">' : ''}<input ${o.nudge ? nudgeAttrs(o) : 'class="input"'} id="${id}" type="${o.type || 'text'}" value="${escape(value)}" ${o.required ? 'required' : ''} ${o.max ? `maxlength="${o.max}"` : ''} ${o.type === 'number' ? 'step="any"' : ''} ${o.placeholder ? `placeholder="${escape(o.placeholder)}"` : ''} ${o.readonly ? 'readonly' : ''}>${o.nudge ? `${stepper(id, text, o.nudge)}</span>` : ''}${o.help ? `<small class="help">${escape(o.help)}</small>` : ''}</label>`;
 const textarea = (id, text, value = '', o = {}) => `<label class="field" for="${id}">${label(text)}<textarea class="input" id="${id}" rows="${o.rows || 3}" ${o.required ? 'required' : ''} ${o.max ? `maxlength="${o.max}"` : ''} ${o.placeholder ? `placeholder="${escape(o.placeholder)}"` : ''} ${o.readonly ? 'readonly' : ''}>${escape(value)}</textarea></label>`;
 const selectField = (id, text, options, selected) => `<label class="field" for="${id}">${label(text)}<select class="input" id="${id}">${options.map(([v, t]) => `<option value="${escape(v)}" ${String(v) === String(selected) ? 'selected' : ''}>${escape(t)}</option>`).join('')}</select></label>`;
 // 12 → "12.0", 0.25 → "0.25"; computed values can carry float noise, so cap at 6 decimals.
 const metres = v => typeof v === 'number' && Number.isFinite(v) ? (Number.isInteger(v) ? v.toFixed(1) : String(Number(v.toFixed(6)))) : '';
-// o.nudge (e.g. 0.1) adds up/down arrow buttons; the arrow keys use the same
-// step. The buttons skip the tab order because the keys already cover them.
+// o.nudge (e.g. 0.1) adds up/down arrow buttons and makes the arrow keys step
+// by the same amount; o.min (sizes use 0) is the lowest value they reach. The
+// buttons skip the tab order because the keys already cover them.
 const chevron = up => `<svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true"><path d="${up ? 'M0.5 4.5 4 1 7.5 4.5' : 'M0.5 0.5 4 4 7.5 0.5'}" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>`;
-const measureBox = (id, name, value, aria, nudge) => {
-  const body = `<span>${escape(name)}</span><input id="${id}" type="number" step="any" required value="${metres(value)}" aria-label="${escape(aria)}"${nudge ? ` min="0" data-nudge="${nudge}"` : ''}>`;
-  if (!nudge) return `<label class="input affix" for="${id}">${body}</label>`;
-  const arrow = (up, sign) => `<button type="button" tabindex="-1" data-nudge-for="${id}" data-delta="${sign * nudge}" aria-label="${escape(`${aria} ${nudge} ${up ? '올리기' : '내리기'}`)}">${chevron(up)}</button>`;
-  return `<div class="input affix has-stepper"><label class="affix-body" for="${id}">${body}</label><span class="stepper">${arrow(true, 1)}${arrow(false, -1)}</span></div>`;
+const nudgeAttrs = o => `data-nudge="${o.nudge}"${o.min === undefined ? '' : ` min="${o.min}"`}`;
+const stepper = (id, aria, step) => `<span class="stepper">${[[true, 1], [false, -1]].map(([up, sign]) => `<button type="button" tabindex="-1" data-nudge-for="${id}" data-delta="${sign * step}" aria-label="${escape(`${aria} ${step} ${up ? '올리기' : '내리기'}`)}">${chevron(up)}</button>`).join('')}</span>`;
+const measureBox = (id, name, value, aria, o) => {
+  const body = `<span>${escape(name)}</span><input id="${id}" type="number" step="any" required value="${metres(value)}" aria-label="${escape(aria)}"${o.nudge ? ` ${nudgeAttrs(o)}` : ''}>`;
+  if (!o.nudge) return `<label class="input affix" for="${id}">${body}</label>`;
+  return `<div class="input affix has-stepper"><label class="affix-body" for="${id}">${body}</label>${stepper(id, aria, o.nudge)}</div>`;
 };
-const measures = (prefix, text, values, names, help = '', o = {}) => `<fieldset class="field">${`<legend class="label">${escape(text)}</legend>`}<div class="measures">${names.map((name, i) => measureBox(`${prefix}-${i}`, name, values?.[i], `${text} ${name}`, o.nudge)).join('')}</div>${help ? `<small class="help">${escape(help)}</small>` : ''}</fieldset>`;
+const measures = (prefix, text, values, names, help = '', o = {}) => `<fieldset class="field">${`<legend class="label">${escape(text)}</legend>`}<div class="measures">${names.map((name, i) => measureBox(`${prefix}-${i}`, name, values?.[i], `${text} ${name}`, o)).join('')}</div>${help ? `<small class="help">${escape(help)}</small>` : ''}</fieldset>`;
 const check = (id, text, checked = false, required = false) => `<label class="check" for="${id}"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} ${required ? 'required' : ''}><span>${escape(text)}</span></label>`;
 const choices = (name, options, selected, className = '') => `<div class="choices ${className}">${options.map(([v, title, desc]) => `<label class="choice" for="${name}-${v}"><input type="radio" id="${name}-${v}" name="${name}" value="${v}" ${v === selected ? 'checked' : ''}><span class="choice-title">${escape(title)}</span>${desc ? `<span class="choice-desc">${escape(desc)}</span>` : ''}</label>`).join('')}</div>`;
 const radioValue = name => document.querySelector(`input[name="${name}"]:checked`)?.value || '';
@@ -267,7 +269,7 @@ function spacePanel() {
     ${field('event-name', '공연 이름', d.name, { required: true, max: 80 })}
     ${field('event-session', '적용 회차', d.sessionLabel === NO_SESSION ? '' : d.sessionLabel, { required: true, max: 120, placeholder: '예: 10월 8일 저녁 회차' })}
     <div class="field">${label('공간 종류')}${choices('venue-type', VENUE_TYPES, m.venueType || 'theatre', 'segmented')}</div>
-    ${measures('stage-size', '무대 크기 (m)', [m.stageWidth, m.stageDepth, m.stageHeight ?? .6], ['폭', '깊이', '바닥'], '', { nudge: .1 })}
+    ${measures('stage-size', '무대 크기 (m)', [m.stageWidth, m.stageDepth, m.stageHeight ?? .6], ['폭', '깊이', '바닥'], '', { nudge: .1, min: 0 })}
     <hr class="rule">
     <div class="stack tight">${label('도면')}<p>${escape(m.name)} · ${seats().length}석</p><div>${button('다른 도면 불러오기', 'open-import', 'outline compact')}</div></div>
   </div><div class="panel-actions">${submit('저장', 'primary grow')}</div></form>`;
@@ -282,7 +284,7 @@ function floorPanel() {
   return `<form class="panel" id="floor-form"><div class="panel-body">${spaceTabs()}
     <h2 class="panel-title">${picked.length ? `선택한 좌석 ${picked.length}석` : '좌석을 골라 주세요'}</h2>
     <p class="muted small">${escape(summary)}</p>
-    ${field('seat-floor', '바닥 높이 (m)', floors.length === 1 ? metres(floors[0]) : '', { type: 'number', required: true, help: '눈높이가 아니라 좌석이 놓인 바닥의 높이예요.' })}
+    ${field('seat-floor', '바닥 높이 (m)', floors.length === 1 ? metres(floors[0]) : '', { type: 'number', required: true, nudge: .1, help: '눈높이가 아니라 좌석이 놓인 바닥의 높이예요.' })}
   </div><div class="panel-actions">${submit(picked.length ? `${picked.length}석에 적용` : '적용', 'primary grow', picked.length ? '' : 'data-off')}</div></form>`;
 }
 function layoutTabs(m) { return tabs('layout', [['obstacles', `설치물 ${obstacles(m).length}`], ['targets', `관람대상 ${targets(m).length}`]]); }
@@ -294,8 +296,8 @@ function obstaclePanel() {
   if (!obstacle) return `<div class="panel"><div class="panel-body">${layoutTabs(m)}<p class="muted">아직 설치물이 없어요. 난간·카메라·스피커처럼 시야를 가릴 수 있는 것을 더해 주세요.</p>${list}</div></div>`;
   return `<form class="panel" id="obstacle-form"><div class="panel-body">${layoutTabs(m)}${list}<hr class="rule">
     ${field('obstacle-name', '이름', obstacle.name, { required: true, max: 40 })}
-    ${measures('obstacle-size', '크기 (m)', obstacle.size, ['폭', '높이', '깊이'])}
-    ${measures('obstacle-position', '위치 (m)', obstacle.position, ['좌우', '높이', '앞뒤'], '물체의 가운데를 기준으로 적어 주세요.')}
+    ${measures('obstacle-size', '크기 (m)', obstacle.size, ['폭', '높이', '깊이'], '', { nudge: .1, min: 0 })}
+    ${measures('obstacle-position', '위치 (m)', obstacle.position, ['좌우', '높이', '앞뒤'], '물체의 가운데를 기준으로 적어 주세요.', { nudge: .1 })}
   </div><div class="panel-actions">${button('삭제', 'delete-obstacle', 'text muted')}${submit('저장', 'primary grow')}</div></form>`;
 }
 function targetPanel() {
@@ -306,8 +308,8 @@ function targetPanel() {
   return `<form class="panel" id="target-form"><div class="panel-body">${layoutTabs(m)}
     <div class="list">${items.map(item => `<button type="button" class="list-row" data-target="${escape(item.id)}" aria-pressed="${item.id === state.targetId}">${escape(item.name)}${(m.activeTargetId || items[0].id) === item.id ? '<small>처음 보여 줌</small>' : ''}</button>`).join('')}</div><div>${button('+ 관람대상 추가', 'add-target', 'text')}</div><hr class="rule">
     ${field('target-name', '이름', target.name, { required: true, max: 80 })}
-    ${measures('target-size', '크기 (m)', target.size, ['폭', '높이'])}
-    ${measures('target-position', '위치 (m)', target.position, ['좌우', '높이', '앞뒤'], '영역의 가운데를 기준으로 적어 주세요.')}
+    ${measures('target-size', '크기 (m)', target.size, ['폭', '높이'], '', { nudge: .1, min: 0 })}
+    ${measures('target-position', '위치 (m)', target.position, ['좌우', '높이', '앞뒤'], '영역의 가운데를 기준으로 적어 주세요.', { nudge: .1 })}
     ${check('target-default', '관객 화면에 처음 보여 줄 대상', isDefault)}
   </div><div class="panel-actions">${items.length > 1 ? button('삭제', 'delete-target', 'text muted') : ''}${submit('저장', 'primary grow')}</div></form>`;
 }
@@ -980,12 +982,13 @@ async function handleChange(event) {
     else if (el.id === 'model-file' && el.files[0]?.size > 5_000_000) throw new Error('모델 파일은 5MB 이하로 골라 주세요.');
   } catch (error) { notify(error.message); }
 }
-// Steps from the typed value (an empty box counts as 0) and never goes below
-// 0; firing "input" lets the form count as changed like typing does.
+// Steps from the typed value (an empty box counts as 0), never below the box's
+// min; firing "input" lets the form count as changed like typing does.
 function nudge(input, delta) {
   if (!input) return;
   const now = Number(input.value), base = input.value.trim() && Number.isFinite(now) ? now : 0;
-  input.value = metres(Math.max(0, Number((base + delta).toFixed(6))));
+  const next = Number((base + delta).toFixed(6));
+  input.value = metres(input.min === '' ? next : Math.max(Number(input.min), next));
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 function handleKeydown(event) {

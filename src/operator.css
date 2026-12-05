@@ -131,6 +131,11 @@ textarea.code { font: var(--type-body-small); font-family: ui-monospace, Consola
 .stepper button + button { border-top: 1px solid var(--color-border); }
 .stepper button:hover { background: var(--color-surface); color: var(--color-text); }
 .stepper button:active { background: var(--color-surface-2); }
+/* A single number field (e.g. 바닥 높이) with the same arrows. */
+.stepper-box { display: flex; padding: 0; }
+.stepper-box:focus-within { outline: 2px solid var(--color-text); outline-offset: -1px; }
+.stepper-box input { flex: 1 1 auto; min-width: 0; padding: 9px 12px; border: 0; background: none; outline: none; font: var(--type-body); appearance: textfield; }
+.stepper-box input::-webkit-inner-spin-button, .stepper-box input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .help, .small { font: var(--type-body-small); color: var(--color-text-muted); }
 .muted { color: var(--color-text-muted); }
 .rule { width: 100%; height: 1px; margin: 0; border: 0; background: var(--color-border); }
