@@ -15,6 +15,9 @@ const esc = value => String(value).replace(/[&<>"']/g, c => ({'&': '&amp;', '<':
 
 let publication, model, seats, viewer, targetId;
 let selected = null, comparison = null, comparing = false, showPhoto = false, stopped = false;
+// Set when the booking map picks a seat this publication does not include.
+// While comparing it only changes the hint, so A (and B) stay on screen.
+let missingSeat = false;
 const analyses = new Map();
 
 const metric = kind => fetch(`/api/v1/publications/${encodeURIComponent(slug)}/metrics`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind})}).catch(() => {});
@@ -41,12 +44,19 @@ const MODEL_NOTE = '도면 치수로 계산한 예상 시야예요. 앞사람과
 
 function render() {
   if (stopped) return;
-  const sceneVisible = selected !== null && !showPhoto && viewer && !viewer.unavailable;
+  const missingPanel = missingSeat && !comparing;
+  const sceneVisible = selected !== null && !missingPanel && !showPhoto && viewer && !viewer.unavailable;
   $('scene').hidden = !sceneVisible;
   $('labels').replaceChildren();
   if (selected === null) {
     $('title').textContent = '시야 미리보기';
     $('view-content').innerHTML = panel('좌석을 골라 주세요', '선택한 좌석의 시야를 미리 보여드려요.');
+    $('details').innerHTML = '';
+    return;
+  }
+  if (missingPanel) {
+    $('title').textContent = '시야 미리보기';
+    $('view-content').innerHTML = panel('이 좌석은 시야 정보가 없어요', '공연 측에서 아직 준비하지 않은 좌석이에요.\n좌석 선택과 예매는 그대로 할 수 있어요.');
     $('details').innerHTML = '';
     return;
   }
@@ -60,7 +70,7 @@ function render() {
       ? `<span class="divider"></span><span class="tag">A · ${esc(seatTitle(seats[selected]))}</span><span class="tag tag-b">B · ${esc(seatTitle(seats[comparison]))}</span>`
       : '<span class="tag">예상 시야</span><span class="drag-hint">드래그해서 둘러보기</span>';
   const actions = comparing
-    ? `<button type="button" class="button-outline" data-action="end-compare">비교 끝내기</button><span class="hint">${pair ? '좌석도에서 다른 좌석을 누르면 B가 바뀌어요.' : '좌석도에서 비교할 좌석을 눌러 주세요.'}</span>`
+    ? `<button type="button" class="button-outline" data-action="end-compare">비교 끝내기</button><span class="hint">${missingSeat ? '이 좌석은 시야 정보가 없어요. 다른 좌석을 눌러 주세요.' : pair ? '좌석도에서 다른 좌석을 누르면 B가 바뀌어요.' : '좌석도에서 비교할 좌석을 눌러 주세요.'}</span>`
     : `<button type="button" class="button-outline" data-action="compare">다른 좌석과 비교</button>${photoFor(selected) ? '<button type="button" class="button-text" data-action="photo">현장 사진 보기</button>' : ''}`;
   $('details').innerHTML = (pair ? compareResult() : singleResult()) + `<div class="actions">${actions}</div>` + footnote(MODEL_NOTE);
 }
@@ -124,7 +134,7 @@ const announceCompare = () => announce('compare-changed', comparing
 app.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (action === 'compare') {comparing = true; comparison = null; announceCompare();}
-  else if (action === 'end-compare') {if (comparison !== null) selected = comparison; comparison = null; comparing = false; announceCompare();}
+  else if (action === 'end-compare') {if (comparison !== null) selected = comparison; comparison = null; comparing = false; missingSeat = false; announceCompare();}
   else if (action === 'photo') showPhoto = true;
   else if (action === 'back-to-3d') showPhoto = false;
   else if (action === 'retry') return location.reload();
@@ -134,7 +144,7 @@ app.addEventListener('click', event => {
 
 function choose(index) {
   if (stopped || !seats[index]) return;
-  showPhoto = false;
+  showPhoto = false; missingSeat = false;
   if (comparing && selected !== null) {
     if (index === selected) return;
     comparison = index; metric('compare');
@@ -191,8 +201,10 @@ window.addEventListener('message', event => {
   if (!data || data.namespace !== 'sightcheck' || data.version !== 1 || data.publicationId !== slug || data.type !== 'select-seat') return;
   const label = data.seatLabel || publication.seatMapping.find(m => m.externalId === data.externalId)?.seatLabel;
   const index = seats.findIndex(s => s.label === label);
-  if (index >= 0) choose(index);
-  else announce('selection-unavailable');
+  if (index >= 0) return choose(index);
+  missingSeat = true; showPhoto = false;
+  render();
+  announce('selection-unavailable');
 });
 
 // The host page sizes the iframe from this message, so the widget never
