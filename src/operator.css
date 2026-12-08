@@ -117,7 +117,7 @@ p, h1, h2 { margin: 0; }
 .input:focus, .affix:focus-within { outline: 2px solid var(--color-text); outline-offset: -1px; }
 textarea.input { min-height: 72px; resize: vertical; }
 textarea.code { font: var(--type-body-small); font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
-.measures { display: flex; gap: 8px; }
+.measures { display: flex; gap: 6px; }
 /* Name sits above the number so the number gets the box's full width;
    inline names left about 44 px, which cut values such as 8.0575. */
 .affix { flex: 1 1 0; width: auto; min-width: 0; display: flex; flex-direction: column; padding: 5px 7px 6px; }
@@ -126,8 +126,8 @@ textarea.code { font: var(--type-body-small); font-family: ui-monospace, Consola
 .affix input::-webkit-inner-spin-button, .affix input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 /* Up/down arrows: a thin column on the box's right edge, split in two. */
 .affix.has-stepper { flex-direction: row; padding: 0; }
-.affix-body { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 5px 7px 6px; cursor: text; }
-.stepper { flex: none; width: 20px; display: flex; flex-direction: column; border-left: 1px solid var(--color-border); }
+.affix-body { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 5px 5px 6px; cursor: text; }
+.stepper { flex: none; width: 19px; display: flex; flex-direction: column; border-left: 1px solid var(--color-border); }
 .stepper button { flex: 1 1 0; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--color-text-muted); cursor: pointer; }
 .stepper button + button { border-top: 1px solid var(--color-border); }
 .stepper button:hover { background: var(--color-surface); color: var(--color-text); }
@@ -203,7 +203,13 @@ textarea.code { font: var(--type-body-small); font-family: ui-monospace, Consola
 .file-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .file-info small { font: var(--type-body-small); color: var(--color-text-muted); }
 
+/* Narrower screens take width from the step rail and the 3D view, not the
+   inspector: its three-box measure rows need about 74 px per value for 9
+   characters such as -0.123456. */
+@media (max-width: 1366px) {
+  .steps { width: 176px; }
+  .inspector { width: 380px; }
+}
 @media (max-width: 1180px) {
-  .steps { width: 160px; }
-  .inspector { width: 320px; }
+  .steps { width: 148px; }
 }
