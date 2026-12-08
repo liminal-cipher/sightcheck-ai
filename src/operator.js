@@ -970,7 +970,8 @@ async function handleClick(event) {
       } else if (mode === 'floor') {
         const seat = seats().find(s => s.label === label);
         toggleSeats(selection('floor'), state.rowMode ? seats().filter(s => s.section === seat.section && s.row === seat.row).map(s => s.label) : [label]);
-        captureForms(); if (!draft().pending.has('floor-form')) forgetFields('seat-floor'); renderEditor({ capture: false });
+        captureForms(); if (!draft().pending.has('floor-form') || !selection('floor').size) { draft().pending.delete('floor-form'); forgetFields('seat-floor'); }
+        renderEditor({ capture: false });
       } else if (mode === 'publish') { toggleSeats(selection('publish'), [label]); renderEditor(); }
       return;
     }
@@ -1005,7 +1006,7 @@ async function handleClick(event) {
       if (state.dialog === 'project') openDialog('project'); else renderEditor();
       $('#project-create-name').value = name || (state.projectModel?.name ?? '');
     } else if (action === 'row-mode') { state.rowMode = !state.rowMode; renderEditor(); }
-    else if (action === 'floor-clear') { selection('floor').clear(); captureForms(); forgetFields('seat-floor'); renderEditor({ capture: false }); }
+    else if (action === 'floor-clear') { selection('floor').clear(); captureForms(); forgetFields('seat-floor'); draft().pending.delete('floor-form'); renderEditor({ capture: false }); }
     else if (action === 'scope-matched') { seats().filter(seat => seatReviewStatus(seat.label) === 'matched').forEach(seat => selection('publish').add(seat.label)); renderEditor(); }
     else if (action === 'scope-clear') { selection('publish').clear(); renderEditor(); }
     else if ((action === 'add-obstacle' || action === 'add-target' || action === 'delete-obstacle' || action === 'delete-target') && blockedByConflict()) return;
@@ -1081,12 +1082,16 @@ function handleKeydown(event) {
   if (!input.dataset?.nudge || !['ArrowUp', 'ArrowDown'].includes(event.key) || state.busy || state.loading) return;
   event.preventDefault(); nudge(input, (event.key === 'ArrowUp' ? 1 : -1) * Number(input.dataset.nudge));
 }
-function handleInput(event) {
-  const form = event.target.closest('form');
-  if (draft() && ['space-form', 'obstacle-form', 'target-form', 'floor-form'].includes(form?.id)) {
-    draft().pending.add(form.id); $('#save-status').textContent = saveStatus();
-  }
+// A form counts as unsaved while any of its fields differs from what was
+// rendered; typing a value back, or clearing the seat floor, undoes that.
+// The floor form has nothing to save without picked seats.
+function updatePending(form) {
+  if (!draft() || !['space-form', 'obstacle-form', 'target-form', 'floor-form'].includes(form?.id)) return;
+  const changed = [...form.elements].some(el => el.matches('input, select, textarea') && el.type !== 'file' && edited(el));
+  if (changed && (form.id !== 'floor-form' || selection('floor').size)) draft().pending.add(form.id); else draft().pending.delete(form.id);
+  $('#save-status').textContent = saveStatus();
 }
+function handleInput(event) { updatePending(event.target.closest('form')); }
 
 mount();
 await boot();
