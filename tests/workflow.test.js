@@ -1,6 +1,6 @@
-import test from 'node:test';
+import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -8,7 +8,10 @@ import {Repository} from '../server/repository.mjs';
 import {calculateSeat} from '../src/conversion.js';
 import {createApiHandler} from '../server/api.mjs';
 import {DEFAULT_MODEL,toVenueModel,getSeats,getTargets,analyzeSightline,validateModel} from '../src/model.js';
-async function fixture(){const dir=await mkdtemp(path.join(os.tmpdir(),'sightcheck-test-'));const repository=new Repository(dir);const {project}=await repository.createProject({name:'검증용 가상 홀'});const {event}=await repository.createEvent(project.id,{name:'가상 공연'});return {dir,repository,project,event};}
+const created=[];
+async function tempDir(){const dir=await mkdtemp(path.join(os.tmpdir(),'sightcheck-test-'));created.push(dir);return dir;}
+after(()=>Promise.all(created.map(dir=>rm(dir,{recursive:true,force:true}))));
+async function fixture(){const dir=await tempDir();const repository=new Repository(dir);const {project}=await repository.createProject({name:'검증용 가상 홀'});const {event}=await repository.createEvent(project.id,{name:'가상 공연'});return {dir,repository,project,event};}
 const demoInput=e=>({expectedRevision:e.revision,mode:'demo',seatLabels:['C3','D3'],rightsConfirmed:true,reviewer:'테스트 담당',allowedOrigins:[]});
 
 test('storage survives a new repository instance; cloned events are independent',async()=>{
