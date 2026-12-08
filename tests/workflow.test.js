@@ -1,10 +1,11 @@
 import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,rm,writeFile,utimes} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
+import {spawn} from 'node:child_process';
 import {Repository} from '../server/repository.mjs';
 import {calculateSeat} from '../src/conversion.js';
 import {createApiHandler} from '../server/api.mjs';
@@ -186,4 +187,18 @@ test('errors expose only validation messages, never paths or runtime details',as
     }finally{await broken.close();}
     assert.ok(logged.mock.callCount()>=3);
   }finally{await close();}
+});
+test('writes from several processes on one data directory are all kept',async()=>{
+  const {dir,repository}=await fixture(),module=new URL('../server/repository.mjs',import.meta.url).href;
+  const script=`const {Repository}=await import(${JSON.stringify(module)});const r=new Repository(process.argv[1]);for(let i=0;i<15;i++)await r.createProject({name:process.argv[2]+i});`;
+  const child=name=>new Promise((resolve,reject)=>spawn(process.execPath,['--input-type=module','-e',script,dir,name],{stdio:'inherit'}).on('exit',code=>code===0?resolve():reject(new Error(`exit ${code}`))));
+  await Promise.all([child('a'),child('b'),(async()=>{for(let i=0;i<15;i++)await repository.createProject({name:`c${i}`});})()]);
+  assert.equal((await new Repository(dir).listProjects()).projects.length,46);
+  assert.deepEqual((await readdir(dir)).sort(),['assets','state.json']);
+});
+test('a lock left by a crashed process expires',async()=>{
+  const {dir,repository}=await fixture(),lock=path.join(dir,'state.lock');
+  await writeFile(lock,'99999\n');const old=new Date(Date.now()-60000);await utimes(lock,old,old);
+  await repository.createProject({name:'잠금 만료 후 저장'});
+  assert.equal((await repository.listProjects()).projects.length,2);await assert.rejects(readFile(lock),{code:'ENOENT'});
 });

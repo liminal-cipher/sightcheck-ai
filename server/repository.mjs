@@ -1,4 +1,4 @@
-import {mkdir,readFile,writeFile,rename} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rename,rm,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {DEFAULT_MODEL,toVenueModel,validateModel} from '../src/model.js';
@@ -15,6 +15,14 @@ const text = (value,name,max=100) => {
   return value.trim();
 };
 const now = () => new Date().toISOString();
+const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
+const LOCK_STALE_MS=10000,LOCK_WAIT_MS=15000;
+// Windows refuses to replace a file another process is reading at that moment; retry briefly.
+async function replace(from,to) {
+  for(let attempt=0;;attempt++) {
+    try {return await rename(from,to);} catch(error) {if(!['EPERM','EACCES','EBUSY'].includes(error.code) || attempt>=20) throw error;await sleep(10+attempt*10);}
+  }
+}
 export function geometryHash(model) {
   const {seats,targets,activeTargetId,obstacles,venueType}=toVenueModel(model);
   return createHash('sha256').update(JSON.stringify({seats,targets,activeTargetId,obstacles,venueType})).digest('hex');
@@ -44,13 +52,30 @@ export class Repository {
       throw error;
     }
   }
+  // The queue orders writes inside this process; the lock file orders them across processes
+  // (for example `npm run demo` while the server runs on the same data directory).
+  async lock() {
+    const file=path.join(this.directory,'state.lock'),started=Date.now();
+    await mkdir(this.directory,{recursive:true});
+    for(let wait=5;;wait=Math.min(wait*2,100)) {
+      try {await writeFile(file,`${process.pid}\n`,{flag:'wx'});return;} catch(error) {if(error.code!=='EEXIST') throw error;}
+      // A lock older than any real write was left by a crashed process.
+      const age=await stat(file).then(s=>Date.now()-s.mtimeMs,()=>0);
+      if(age>LOCK_STALE_MS) {await rm(file,{force:true});continue;}
+      if(Date.now()-started>LOCK_WAIT_MS) fail('다른 작업이 저장소를 쓰고 있습니다. 잠시 후 다시 시도하세요.',503,'STORE_BUSY');
+      await sleep(wait);
+    }
+  }
   async transact(action) {
     const job=this.queue.then(async()=> {
-      const state=await this.load();const result=await action(state);
-      const temporary=path.join(this.directory,`state-${randomUUID()}.tmp`);
-      await writeFile(temporary,JSON.stringify(state,null,2),{mode:0o600});
-      await rename(temporary,path.join(this.directory,'state.json'));
-      return structuredClone(result);
+      await this.lock();
+      try {
+        const state=await this.load();const result=await action(state);
+        const temporary=path.join(this.directory,`state-${randomUUID()}.tmp`);
+        await writeFile(temporary,JSON.stringify(state,null,2),{mode:0o600});
+        await replace(temporary,path.join(this.directory,'state.json'));
+        return structuredClone(result);
+      } finally {await rm(path.join(this.directory,'state.lock'),{force:true});}
     });
     this.queue=job.catch(()=>{});return job;
   }
