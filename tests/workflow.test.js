@@ -149,3 +149,14 @@ test('wrong tokens are slowed down but never lock out the operator',async()=>{
     assert.deepEqual((await Promise.all(waiting)).map(r=>r.status),Array(10).fill(401));
   }finally{await quick.close();await slow.close();}
 });
+test('login and metrics accept only small bodies; model routes keep the 3MB limit',async()=>{
+  const {repository}=await fixture(),token='test-only-key-with-more-than-24-characters';
+  const local=await listen(createApiHandler({repository})),guarded=await listen(createApiHandler({repository,adminToken:token,failureDelayMs:20}));
+  const post=(base,route,value)=>fetch(`${base}${route}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
+  try {
+    const login=await post(guarded.base,'/api/v1/auth',{token:'x'.repeat(5000)});assert.equal(login.status,413);assert.match((await login.json()).error,/4KB/);
+    assert.equal((await post(local.base,'/api/v1/publications/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/metrics',{kind:'view',pad:'x'.repeat(5000)})).status,413);
+    assert.notEqual((await post(local.base,'/api/v1/convert',{pad:'x'.repeat(1024*1024)})).status,413);
+    const large=await post(local.base,'/api/v1/convert',{pad:'x'.repeat(3*1024*1024)});assert.equal(large.status,413);assert.match((await large.json()).error,/3MB/);
+  }finally{await local.close();await guarded.close();}
+});

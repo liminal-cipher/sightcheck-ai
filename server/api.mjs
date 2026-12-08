@@ -6,10 +6,14 @@ import {Repository,ServiceError} from './repository.mjs';
 
 const isLoopback=value=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(value);
 const equal=(a,b)=>timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
-async function body(req) {
+// Model, photo and conversion routes take up to 3 MiB; login and audience metrics only need a few KB.
+const SMALL_BODY=4*1024;
+async function body(req,limit=3*1024*1024) {
   if(!(req.headers['content-type'] || '').startsWith('application/json')) throw new ServiceError('application/json이 필요합니다.',415);
+  const tooLarge=()=>new ServiceError(`요청은 ${limit>=1024*1024?`${limit/1024/1024}MB`:`${limit/1024}KB`} 이하여야 합니다.`,413);
+  if(Number(req.headers['content-length'])>limit) throw tooLarge();
   let bytes=0;const chunks=[];
-  for await(const chunk of req) {bytes+=chunk.length;if(bytes>3*1024*1024) throw new ServiceError('요청은 3MB 이하여야 합니다.',413);chunks.push(chunk);}
+  for await(const chunk of req) {bytes+=chunk.length;if(bytes>limit) throw tooLarge();chunks.push(chunk);}
   try {const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!input || Array.isArray(input) || typeof input!=='object') throw new Error();return input;} catch {throw new ServiceError('JSON을 읽지 못했습니다.',400);}
 }
 export function createApiHandler({repository=new Repository(process.env.SIGHTCHECK_DATA_DIR || path.resolve('data')),adminToken=process.env.SIGHTCHECK_ADMIN_TOKEN || '',failureDelayMs=1000}={}) {
@@ -45,7 +49,7 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
         if(req.method==='DELETE') {sessions.delete(cookies.sightcheck_session);send(200,{ok:true},{'Set-Cookie':'sightcheck_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});return true;}
         if(req.method!=='POST') throw new ServiceError('허용하지 않는 요청입니다.',405);
         if(!adminToken) {if(!local) throw new ServiceError('로컬 모드는 이 PC에서만 사용할 수 있습니다.',403);send(200,{authenticated:true});return true;}
-        const input=await body(req);
+        const input=await body(req,SMALL_BODY);
         if(typeof input.token!=='string'||!equal(input.token,adminToken)) {await rejectToken();throw new ServiceError('운영자 접근 키가 올바르지 않습니다.',401);}
         for(const [id,expiry] of sessions)if(expiry<Date.now())sessions.delete(id);
         const id=randomBytes(32).toString('hex');sessions.set(id,Date.now()+8*3600000);
@@ -69,7 +73,7 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
       match=pathname.match(/^\/api\/v1\/publications\/([a-f0-9-]+)(?:\/(assets\/([a-f0-9-]+)|metrics))?$/);
       if(match) {
         if(!match[2]&&req.method==='GET')send(200,await repository.publication(match[1]));
-        else if(match[2]==='metrics'&&req.method==='POST')send(200,await repository.metric(match[1],await body(req)));
+        else if(match[2]==='metrics'&&req.method==='POST')send(200,await repository.metric(match[1],await body(req,SMALL_BODY)));
         else if(match[3]&&req.method==='GET') {const asset=await repository.asset(match[3],match[1]),data=await readFile(asset.path);res.writeHead(200,{'Content-Type':asset.mime,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);}
         else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;
       }
