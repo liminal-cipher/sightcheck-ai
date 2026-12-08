@@ -16,6 +16,8 @@ async function handle(req,res) {
     const filename = path.resolve(root, `.${pathname === '/' ? '/index.html' : pathname}`);
     const relative = path.relative(root,filename);
     if (relative.startsWith('..') || path.isAbsolute(relative) || filename.includes('\0')) {res.writeHead(403); res.end(); return;}
+    // dist/server holds the server bundle, which is not a public file (case-insensitive for Windows).
+    if (relative.split(path.sep)[0].toLowerCase() === 'server') {res.writeHead(404); res.end('Not found'); return;}
     if (!(await stat(filename)).isFile()) {res.writeHead(404);res.end();return;}
     const data = await readFile(filename);
     let framePolicy="frame-ancestors 'self'";
