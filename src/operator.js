@@ -1118,7 +1118,8 @@ function handleKeydown(event) {
 function updatePending(form) {
   if (!draft() || !['space-form', 'obstacle-form', 'target-form', 'floor-form'].includes(form?.id)) return;
   const changed = [...form.elements].some(el => el.matches('input, select, textarea') && el.type !== 'file' && edited(el));
-  if (changed && (form.id !== 'floor-form' || selection('floor').size)) draft().pending.add(form.id); else draft().pending.delete(form.id);
+  const floorSet = form.id !== 'floor-form' || (selection('floor').size && value('seat-floor').trim());
+  if (changed && floorSet) draft().pending.add(form.id); else draft().pending.delete(form.id);
   $('#save-status').textContent = saveStatus();
 }
 function handleInput(event) { updatePending(event.target.closest('form')); }
