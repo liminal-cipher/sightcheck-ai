@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleApi, publicationPolicy } from '../dist/server/api.mjs';
+import { handleApi, publicationPolicy, closeApi } from '../dist/server/api.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 const port = Number(process.env.SIGHTCHECK_PORT || 4173);
 const host=process.env.SIGHTCHECK_HOST || '127.0.0.1';
@@ -31,3 +31,6 @@ const server = http.createServer((req,res) => {handle(req,res).catch(error => {c
 server.on('error', error => {console.error(error.code === 'EADDRINUSE' ? `포트 ${port}을 이미 사용 중입니다. SIGHTCHECK_PORT로 다른 포트를 지정하세요.` : error.message);process.exitCode = 1;});
 server.requestTimeout=30000;server.headersTimeout=15000;
 server.listen(port,host,() => console.log(`시야체크: http://${host}:${port}/operator.html`));
+// Audience metrics are buffered in memory; write them before the process exits.
+const shutdown = () => {server.close();closeApi().catch(error => console.error(error)).finally(() => process.exit());};
+process.once('SIGINT',shutdown);process.once('SIGTERM',shutdown);

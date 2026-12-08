@@ -12,10 +12,10 @@ import {Repository} from '../server/repository.mjs';
 import {calculateSeat} from '../src/conversion.js';
 import {createApiHandler} from '../server/api.mjs';
 import {DEFAULT_MODEL,toVenueModel,getSeats,getTargets,analyzeSightline,validateModel} from '../src/model.js';
-const created=[];
+const created=[],repositories=[];
 async function tempDir(){const dir=await mkdtemp(path.join(os.tmpdir(),'sightcheck-test-'));created.push(dir);return dir;}
-after(()=>Promise.all(created.map(dir=>rm(dir,{recursive:true,force:true}))));
-async function fixture(){const dir=await tempDir();const repository=new Repository(dir);const {project}=await repository.createProject({name:'검증용 가상 홀'});const {event}=await repository.createEvent(project.id,{name:'가상 공연'});return {dir,repository,project,event};}
+after(async()=>{await Promise.allSettled(repositories.map(r=>r.close()));await Promise.all(created.map(dir=>rm(dir,{recursive:true,force:true})));});
+async function fixture(options){const dir=await tempDir();const repository=new Repository(dir,options);repositories.push(repository);const {project}=await repository.createProject({name:'검증용 가상 홀'});const {event}=await repository.createEvent(project.id,{name:'가상 공연'});return {dir,repository,project,event};}
 async function listen(api){const server=http.createServer((req,res)=>api(req,res));await new Promise(r=>server.listen(0,'127.0.0.1',r));return {server,base:`http://127.0.0.1:${server.address().port}`,close:()=>new Promise(r=>server.close(r))};}
 function raw(server,request){return new Promise((resolve,reject)=>{const socket=net.connect(server.address().port,'127.0.0.1',()=>socket.end(request));let data='';socket.on('data',d=>data+=d).on('end',()=>resolve(data)).on('error',reject);});}
 const demoInput=e=>({expectedRevision:e.revision,mode:'demo',seatLabels:['C3','D3'],rightsConfirmed:true,reviewer:'테스트 담당',allowedOrigins:[]});
@@ -226,5 +226,36 @@ test('a corrupt store answers a generic 500, is never overwritten and has a last
     }
     await assert.rejects(repository.createEvent(project.id,{name:'덮어쓰기 시도'}),{code:'STORE_UNREADABLE'});
     assert.equal(await readFile(path.join(dir,'state.json'),'utf8'),'{"schemaVersion":1,"projects":[');
+  }finally{await close();}
+});
+test('audience metrics are counted in memory and written in batches',async t=>{
+  const {dir,repository,event}=await fixture({metricFlushMs:200}),file=path.join(dir,'state.json');
+  const saved=(await repository.updateEvent(event.id,{expectedRevision:1,sessionLabel:'사용 기록 회차'})).event,{publication}=await repository.publish(event.id,demoInput(saved));
+  const before=await readFile(file,'utf8');
+  for(let i=0;i<20;i++) await repository.metric(publication.slug,{kind:i%4?'view':'compare'});
+  assert.ok(await readFile(file,'utf8')===before,'metrics must not rewrite state.json one by one');
+  assert.deepEqual((await repository.eventStats(event.id)).stats,{view:15,compare:5,ticket_out:0});
+  await new Promise(r=>setTimeout(r,400));
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')).publications[0].stats,{view:15,compare:5,ticket_out:0});
+  await repository.metric(publication.slug,{kind:'ticket_out'});await repository.close();
+  assert.deepEqual((await new Repository(dir).eventStats(event.id)).stats,{view:15,compare:5,ticket_out:1});
+  await assert.rejects(repository.metric('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',{kind:'view'}),e=>e.status===404);
+  // Public reads parse the store again only when state.json changed, here or in another process.
+  const reads=t.mock.method(fs.promises,'readFile');syncBuiltinESMExports();
+  try {
+    for(let i=0;i<5;i++) await repository.publication(publication.slug);
+    assert.equal(reads.mock.callCount(),0);
+    await new Repository(dir).unpublish(event.id,{expectedRevision:(await new Repository(dir).getProject(event.projectId)).project.events[0].revision});
+    await assert.rejects(repository.publication(publication.slug),e=>e.status===410);
+  }finally{t.mock.restoreAll();syncBuiltinESMExports();}
+});
+test('the metrics route is rate limited per publication',async()=>{
+  const {repository,event}=await fixture(),{base,close}=await listen(createApiHandler({repository,metricLimit:3}));
+  const saved=(await repository.updateEvent(event.id,{expectedRevision:1,sessionLabel:'제한 회차'})).event,{publication}=await repository.publish(event.id,demoInput(saved));
+  const send=slug=>fetch(`${base}/api/v1/publications/${slug}/metrics`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'view'})});
+  try {
+    for(let i=0;i<3;i++) assert.equal((await send(publication.slug)).status,200);
+    const limited=await send(publication.slug);assert.equal(limited.status,429);assert.equal((await limited.json()).code,'RATE_LIMITED');
+    assert.equal((await repository.eventStats(event.id)).stats.view,3);
   }finally{await close();}
 });

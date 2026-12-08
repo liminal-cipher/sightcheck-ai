@@ -45,7 +45,20 @@ function origins(values=[]) {
 }
 
 export class Repository {
-  constructor(directory) {this.directory=path.resolve(directory);this.queue=Promise.resolve();}
+  constructor(directory,{metricFlushMs=5000}={}) {
+    this.directory=path.resolve(directory);this.queue=Promise.resolve();
+    // Audience counters wait in memory and are written in one batch (also on close), so public
+    // metric requests never rewrite state.json one by one.
+    this.metricFlushMs=metricFlushMs;this.pendingMetrics=new Map();this.flushingMetrics=new Map();this.flushTimer=null;this.cache=null;
+  }
+  // Reads reuse the parsed store until state.json changes on disk (in this or another process).
+  async snapshot() {
+    const info=await stat(path.join(this.directory,'state.json')).catch(error=>{if(error.code==='ENOENT') return null;throw error;});
+    if(!info) return this.load();
+    const key=`${info.mtimeMs}:${info.size}:${info.ino}`;
+    if(this.cache?.key!==key) this.cache={key,state:await this.load()};
+    return this.cache.state;
+  }
   async load() {
     await mkdir(path.join(this.directory,'assets'),{recursive:true});
     try {
@@ -87,6 +100,8 @@ export class Repository {
           await copyFile(path.join(this.directory,'state.json'),path.join(this.directory,'state.json.bak')).catch(error=>{if(error.code!=='ENOENT') throw error;});
           await replace(temporary,path.join(this.directory,'state.json'));committed=true;
         } finally {await rm(temporary,{force:true});}
+        // Still under the lock, so no other process can have changed the file since the rename.
+        const info=await stat(path.join(this.directory,'state.json'));this.cache={key:`${info.mtimeMs}:${info.size}:${info.ino}`,state};
         return structuredClone(result);
       } finally {
         if(!committed) await Promise.all(created.map(file=>rm(file,{force:true})));
@@ -95,7 +110,8 @@ export class Repository {
     });
     this.queue=job.catch(()=>{});return job;
   }
-  async inspect(action) {await this.queue;return structuredClone(await action(await this.load()));}
+  // Actions passed to inspect must not change the state: it may be the shared cached copy.
+  async inspect(action) {await this.queue;return structuredClone(await action(await this.snapshot()));}
   project(state,id) {return state.projects.find(p=>p.id===id) || fail('공간 프로젝트를 찾을 수 없습니다.',404,'NOT_FOUND');}
   event(state,id) {
     for (const project of state.projects) {const event=project.events.find(e=>e.id===id);if(event)return {project,event};}
@@ -217,9 +233,27 @@ export class Repository {
     const asset=s.assets.find(a=>a.id===id);if(!asset) fail('사진을 찾을 수 없습니다.',404);
     return {...asset,path:path.join(this.directory,'assets',asset.filename)};
   });}
-  metric(slug,input) {return this.transact(s=> {
+  async metric(slug,input) {
     if(!['view','compare','ticket_out'].includes(input.kind)) fail('지원하지 않는 사용 기록입니다.');
-    const p=this.livePublication(s,slug);p.stats[input.kind]++;return {ok:true};
-  });}
-  eventStats(id) {return this.inspect(s=> {this.event(s,id);return {stats:s.publications.filter(p=>p.eventId===id).reduce((a,p)=>{for(const k of Object.keys(a))a[k]+=p.stats[k];return a;},{view:0,compare:0,ticket_out:0})};});}
+    await this.inspect(s=>{this.livePublication(s,slug);});
+    const counts=this.pendingMetrics.get(slug) || {view:0,compare:0,ticket_out:0};counts[input.kind]++;this.pendingMetrics.set(slug,counts);
+    this.scheduleFlush();return {ok:true};
+  }
+  scheduleFlush() {
+    if(!this.flushTimer) {this.flushTimer=setTimeout(()=>this.flushMetrics().catch(error=>console.error('사용 기록을 저장하지 못했습니다.',error)),this.metricFlushMs);this.flushTimer.unref?.();}
+  }
+  async flushMetrics() {
+    clearTimeout(this.flushTimer);this.flushTimer=null;
+    if(!this.pendingMetrics.size) return;
+    const batch=this.pendingMetrics;this.pendingMetrics=new Map();this.flushingMetrics=batch;
+    try {
+      await this.transact(s=> {for(const [slug,counts] of batch) {const p=s.publications.find(x=>x.slug===slug);if(p)for(const k of Object.keys(counts))p.stats[k]+=counts[k];}});
+    } catch(error) {
+      // Keep the counts for the next attempt.
+      for(const [slug,counts] of batch) {const kept=this.pendingMetrics.get(slug) || {view:0,compare:0,ticket_out:0};for(const k of Object.keys(counts))kept[k]+=counts[k];this.pendingMetrics.set(slug,kept);}
+      this.scheduleFlush();throw error;
+    } finally {this.flushingMetrics=new Map();}
+  }
+  close() {return this.flushMetrics();}
+  eventStats(id) {return this.inspect(s=> {this.event(s,id);return {stats:s.publications.filter(p=>p.eventId===id).reduce((a,p)=>{for(const k of Object.keys(a))a[k]+=p.stats[k]+(this.pendingMetrics.get(p.slug)?.[k] || 0)+(this.flushingMetrics.get(p.slug)?.[k] || 0);return a;},{view:0,compare:0,ticket_out:0})};});}
 }

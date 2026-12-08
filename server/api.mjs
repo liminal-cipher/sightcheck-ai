@@ -25,7 +25,7 @@ function sightline(input) {try {return calculateSeat(input);} catch(error) {thro
 async function readAsset(asset) {
   try {return await readFile(asset.path);} catch(error) {if(error.code!=='ENOENT') throw error;console.error(error);throw new ServiceError('사진을 찾을 수 없습니다.',404,'NOT_FOUND');}
 }
-export function createApiHandler({repository=new Repository(process.env.SIGHTCHECK_DATA_DIR || path.resolve('data')),adminToken=process.env.SIGHTCHECK_ADMIN_TOKEN || '',failureDelayMs=1000}={}) {
+export function createApiHandler({repository=new Repository(process.env.SIGHTCHECK_DATA_DIR || path.resolve('data')),adminToken=process.env.SIGHTCHECK_ADMIN_TOKEN || '',failureDelayMs=1000,metricLimit=300}={}) {
   const sessions=new Map();let pendingFailures=0;
   if(adminToken && adminToken.length<24) throw new Error('SIGHTCHECK_ADMIN_TOKEN은 24자 이상이어야 합니다.');
   // Every wrong token waits before its answer and only a few may wait at once. With a 24+ character
@@ -34,6 +34,18 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
   const rejectToken=async()=> {
     if(pendingFailures>=10) throw new ServiceError('잠시 후 다시 로그인하세요.',429,'RATE_LIMITED');
     pendingFailures++;try {await new Promise(resolve=>setTimeout(resolve,failureDelayMs));} finally {pendingFailures--;}
+  };
+  // Audience metrics need no login, so each publication accepts at most metricLimit per minute.
+  // The key is the publication, not the client: behind the proxy every client has one address.
+  const metricWindows=new Map();
+  const metricAllowed=slug=> {
+    const now=Date.now();let entry=metricWindows.get(slug);
+    if(!entry || entry.until<=now) {
+      if(metricWindows.size>=1000) for(const [key,value] of metricWindows) if(value.until<=now) metricWindows.delete(key);
+      if(metricWindows.size>=1000) return false;
+      entry={count:0,until:now+60000};metricWindows.set(slug,entry);
+    }
+    return ++entry.count<=metricLimit;
   };
   return async function api(req,res) {
     const send=(status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers});res.end(JSON.stringify(data));};
@@ -82,7 +94,7 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
       match=pathname.match(/^\/api\/v1\/publications\/([a-f0-9-]+)(?:\/(assets\/([a-f0-9-]+)|metrics))?$/);
       if(match) {
         if(!match[2]&&req.method==='GET')send(200,await repository.publication(match[1]));
-        else if(match[2]==='metrics'&&req.method==='POST')send(200,await repository.metric(match[1],await body(req,SMALL_BODY)));
+        else if(match[2]==='metrics'&&req.method==='POST') {if(!metricAllowed(match[1])) throw new ServiceError('사용 기록 요청이 너무 많습니다. 잠시 후 다시 시도하세요.',429,'RATE_LIMITED');send(200,await repository.metric(match[1],await body(req,SMALL_BODY)));}
         else if(match[3]&&req.method==='GET') {const asset=await repository.asset(match[3],match[1]),data=await readAsset(asset);res.writeHead(200,{'Content-Type':asset.mime,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);}
         else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;
       }
@@ -102,4 +114,6 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
 export const dataDirectory=path.resolve(process.env.SIGHTCHECK_DATA_DIR || 'data');
 const defaultRepository=new Repository(dataDirectory);
 export const handleApi=createApiHandler({repository:defaultRepository});
+// Writes buffered audience metrics; call before the process exits.
+export function closeApi() {return defaultRepository.close();}
 export async function publicationPolicy(slug) {return (await defaultRepository.publication(slug)).publication.allowedOrigins;}
