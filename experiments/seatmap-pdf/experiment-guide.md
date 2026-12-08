@@ -13,10 +13,12 @@ Results, reasons and limits are in
   legends). Claude Sonnet 5.5 read all 750 cells; the structure check found no
   contradictions. Accuracy evidence comes from 70 prediction-blind labels and is
   limited to that purposive sample.
-- JPEG without a model: local OCR alone settles zone, row and number for 710
-  of the 750 cells, all in agreement with the Sonnet reading, and abstains on
-  the 40 orchestra-pit cells. 55 of the 710 take their row from the rows above
-  and below and are marked as inferred.
+- JPEG without a model: local OCR alone settles zone, row and number for all
+  750 cells, all in agreement with the Sonnet reading. 55 take their row from
+  the rows above and below and are marked as inferred. The 40 orchestra-pit
+  cells take zone and row from the plan's tinted OP and row marks; that rule
+  was built while looking at those 40 cells, so their agreement is a
+  development-set result, not a held-out one.
 - Not measured: CV detection recall, position error, and any venue other than
   ACC theatres 1-3.
 
@@ -73,6 +75,15 @@ Individual runs:
 ```powershell
 & $seatmapPython experiments/seatmap-pdf/extract_layout.py experiments/seatmap-pdf/input/acc/theatre-1/arena-944.pdf --output-dir experiments/seatmap-pdf/output/single-pdf
 & $seatmapPython experiments/seatmap-pdf/image_baseline.py experiments/seatmap-pdf/input/acc/theatre-3/theatre-3-248.jpg --output-dir experiments/seatmap-pdf/output/single-image
+```
+
+The 2026-12-08 OCR-only result reads each plan into `output/ocr-zones/` and
+checks it against the full Sonnet reading:
+
+```powershell
+& $seatmapPython experiments/seatmap-pdf/image_baseline.py experiments/seatmap-pdf/input/acc/theatre-2/theatre-2-512.jpg --output-dir experiments/seatmap-pdf/output/ocr-zones/theatre-2
+& $seatmapPython experiments/seatmap-pdf/image_baseline.py experiments/seatmap-pdf/input/acc/theatre-3/theatre-3-248.jpg --output-dir experiments/seatmap-pdf/output/ocr-zones/theatre-3
+& $seatmapPython experiments/seatmap-pdf/check_seatmap.py --output-dir experiments/seatmap-pdf/output/ocr-zones --source ocr --compare "$PWD/experiments/seatmap-pdf/output/phase-abc/api-sonnet-high-cells" --expect theatre-2:total=506 --expect theatre-2:OP=40 --expect theatre-3:total=244 --inject 300 --name structure-check-ocr
 ```
 
 The original 2026-10-20 PDF baseline (`extract_seats.py`, kept unchanged)
@@ -164,9 +175,9 @@ at `LETTER_RETRY_HEIGHT` (18 px). The second retry reads Theatre 2's last row
 `R`, which returned nothing enlarged; it comes second because `C`, `F`, `M` and
 `P` lost confidence when read only at the smaller size. `--letter-retry-height
 0` turns it off. OCR still returns nothing for `I` and no single letter for
-`O`. Orchestra-pit (`OP`) cells have no zone logic and stay unresolved.
-Full-page OCR merges neighboring digits into long strings. Its valid BOX labels
-can still locate the two side columns.
+`O`. Full-page OCR merges neighboring digits into long strings. Its valid BOX
+labels can still locate the two side columns; it cannot read Theatre 2's `OP`
+label, which it merges with the pit's row numbers.
 
 Row assignment requires two agreeing row markers. A marker line that OCR did not
 read is named only when the lines directly above and below it were read on both
@@ -180,6 +191,40 @@ rule off; with both row options off the output matches the earlier runs. On the
 two plans the rule names rows `I` and `O` (55 seats), all in agreement with the
 full model reading. It is not checked on a plan that skips letters or restarts
 them in another section.
+
+Before the inference, `guard_row_order` checks the row letters read on both
+sides of a line. Within a section (marker lines no more than 1.8 cell widths
+apart; a larger gap, such as the step to another floor, starts a new section)
+the letters must run alphabetically down the page, in either direction.
+Skipped letters keep the order. A letter that is not certainly in place on the
+longest ordered run is rejected: one out of place, or both of two letters that
+could swap. A rejected marker keeps its OCR text and gets `order_rejected`; its
+seats abstain with reason `row_letter_out_of_order` unless the inference names
+the line from its neighbors, in which case they carry `row_source:
+inferred_between_rows`. The summary lists the rejected letters in
+`row_letters_rejected_by_order`. `--no-row-order-guard` turns it off. The guard
+sees only order: a misread that still fits, such as the last row read as a
+later letter, passes, as does a misread in a one-line section.
+
+Theatre 2's orchestra pit is marked in mint, not pale blue: a large disc reads
+`OP`, and two row discs on the left of the rows only read `1` and `2`.
+`detect_tinted_marks` finds light tinted discs that the pale-blue row-marker
+mask misses (row size or 1.3-2.5 cell widths), and their text is read as kind
+`labels` (letters, digits and `-`) twice: enlarged, and from the same glyphs
+resized to `MARK_CHECK_HEIGHT` (18 px). A mark counts only when the enlarged
+read reaches confidence 60 and the resized read spells the same text; the
+resized `OP` scores below 60 but spells it right. `zone_mark_rows` gives the
+zone disc the row discs of the same tint right beside it; all of them must be
+read and run in order, or the zone abstains. Each row disc names the run of
+touching cells on its line that leads away from the zone disc and stops at the
+first gap. `zone_identities` then requires the numbers along each run to be
+strictly ordered (`zone_row_sequence_broken` otherwise) and refuses a cell
+that a row letter or BOX column also claims (`conflicting_zone_and_row`). Such
+seats carry `row_source: zone_mark` and `seat_id` `OP:1-5`; the summary counts
+them as `identities_from_zone_marks`. `--no-zone-marks` turns this off. With
+`--no-zone-marks --no-row-order-guard` both plans give the same seat IDs as
+the 2026-11-27 run. The rule was built from this one pit and has not been
+checked on another plan.
 
 BOX assignment follows a
 contiguous vertical column and stops at a large gap: an early prototype incorrectly
@@ -369,9 +414,11 @@ It prints one line per factor (digit height, warning, right/wrong/abstained)
 and writes `output/resolution-sweep/summary.json`. The reference defaults to the
 full Sonnet reading in `output/phase-abc/api-sonnet-high-cells`, which is not
 ground truth, and a resized copy is not a real scan. `--factor` and `--theatre`
-narrow the run; `--retry-height`, `--letter-retry-height` and
-`--no-row-inference` are passed to the baseline. The 14 default factors take
-about a minute.
+narrow the run; `--retry-height`, `--letter-retry-height`,
+`--no-row-inference`, `--no-zone-marks` and `--no-row-order-guard` are passed
+to the baseline. The 14 default factors took about five minutes on 2026-12-08.
+That run went to `--output-dir experiments/seatmap-pdf/output/resolution-sweep-zones`,
+leaving the 2026-11-27 summary in `output/resolution-sweep/`.
 
 ### Whole-map review page
 
@@ -483,7 +530,8 @@ inventory of a defined region; this tool does not estimate it from printed total
 
 The original recorded run passed 24 synthetic/contract/evaluation tests.
 On 2026-10-26, all 33 local tests passed, including the nine additional
-review-context tests. On 2026-11-20, all 69 Python tests passed. Actual
+review-context tests. On 2026-11-20, all 69 Python tests passed; on
+2026-12-08, all 104. Actual
 seven-plan comparison checks
 that all previous IDs and text centers survive. Image overlays were inspected
 for unresolved glyphs, BOX/floor separation and blue-region handling; this is
