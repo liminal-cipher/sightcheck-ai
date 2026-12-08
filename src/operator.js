@@ -140,6 +140,8 @@ function forgetFields(prefix) {
   const remembered = state.forms.get(formKey());
   if (remembered) for (const id of remembered.values.keys()) if (id.startsWith(prefix)) remembered.values.delete(id);
 }
+// After the model is replaced (import, loading the server version) nothing typed applies.
+function forgetShow(id, steps = STEPS.map(([step]) => step)) { for (const step of steps) state.forms.delete(`${id}:${step}`); }
 function forgetForm(form) {
   const remembered = state.forms.get(formKey());
   if (remembered) for (const [id, value] of remembered.values) if (value.form === form) remembered.values.delete(id);
@@ -156,7 +158,7 @@ function renderMessage() {
   banner.hidden = !state.message;
   banner.className = `message ${state.message?.tone || ''}`;
   banner.setAttribute('role', state.message?.tone === 'error' ? 'alert' : 'status');
-  if (state.message) banner.innerHTML = `<p>${state.message.title ? `<strong>${escape(state.message.title)}</strong>` : ''}${escape(state.message.message)}</p>${button('닫기', 'dismiss', 'text muted')}`;
+  if (state.message) banner.innerHTML = `<p>${state.message.title ? `<strong>${escape(state.message.title)}</strong>` : ''}${escape(state.message.message)}</p><span class="message-actions">${state.message.action ? button(state.message.action[0], state.message.action[1], 'text') : ''}${button('닫기', 'dismiss', 'text muted')}</span>`;
 }
 
 // ---- shell --------------------------------------------------------------------
@@ -199,6 +201,7 @@ function mount() {
 function saveStatus() {
   const d = draft();
   if (state.busy) return '저장 중…';
+  if (d?.conflict) return '다른 운영자가 바꾼 내용이 있어요';
   if (d && (d.dirty || d.pending.size)) return '저장하지 않은 변경이 있어요';
   const live = livePublication();
   if (state.step === 'publish' && live) return live.seatLabels ? `게시 중 · ${live.seatLabels.length}개 좌석` : '게시 중';
@@ -526,12 +529,14 @@ function confirmView(kind) {
     ? [`${object(obstacles(m).find(o => o.id === state.obstacleId)?.name || '이 설치물')} 지울까요?`, `지우면 바로 저장돼요.${stops}`, 'confirm-delete-obstacle', '삭제']
     : kind === 'delete-target'
       ? [`${object(targets(m).find(t => t.id === state.targetId)?.name || '이 관람대상')} 지울까요?`, `지우면 바로 저장돼요.${stops}`, 'confirm-delete-target', '삭제']
-      : ['게시를 멈출까요?', '관객 위젯에는 시야 안내를 멈췄다는 말만 나와요. 다시 게시하면 새 링크가 나와요.', 'confirm-unpublish', '게시 중지'];
+      : kind === 'conflict'
+        ? ['최신 내용을 불러올까요?', `${CONFLICT_TITLE}. 불러오면 저장하지 않은 내 변경은 사라져요.`, 'confirm-reload', '불러오기']
+        : ['게시를 멈출까요?', '관객 위젯에는 시야 안내를 멈췄다는 말만 나와요. 다시 게시하면 새 링크가 나와요.', 'confirm-unpublish', '게시 중지'];
   return `<div class="stack"><h2 class="dialog-title">${escape(title)}</h2><p class="muted">${escape(message)}</p>
     <div class="dialog-actions">${button('취소', 'close-dialog', 'text muted')}${button(text, action, 'primary')}</div></div>`;
 }
 function dialogView(kind) {
-  if (['delete-obstacle', 'delete-target', 'unpublish'].includes(kind)) return confirmView(kind);
+  if (['delete-obstacle', 'delete-target', 'unpublish', 'conflict'].includes(kind)) return confirmView(kind);
   if (kind === 'project') return projectForm({ dialog: true });
   if (kind === 'event') return eventForm({ dialog: true });
   if (kind === 'import') return `<form id="import-form" class="stack"><h2 class="dialog-title">다른 도면 불러오기</h2><p class="muted small">도면 변환 도구에서 내려받은 모델 파일을 고르거나, 내용을 붙여 넣어 주세요.</p><label class="field" for="model-file">${label('모델 파일')}<input class="input" id="model-file" type="file" accept=".json,application/json"></label>${textarea('model-json', '또는 모델 내용 붙여 넣기', '', { rows: 4 })}<p class="note warn">불러오면 이 공연의 좌석과 설치물이 바뀌어요. 바뀐 좌석은 현장 대조를 다시 해야 해요.</p><a class="link" href="/index.html" target="_blank" rel="noopener">도면 변환 도구 열기 ↗</a><div class="dialog-actions">${button('취소', 'close-dialog', 'text muted')}${submit('불러와서 저장')}</div></form>`;
@@ -571,10 +576,11 @@ function number(id) {
 }
 function readVector(prefix, length = 3) { return Array.from({ length }, (_, i) => number(`${prefix}-${i}`)); }
 function ensureSaved() {
+  if (draft()?.conflict) throw new Error(`${CONFLICT_TITLE}. 최신 내용을 불러온 뒤 다시 해 주세요.`);
   if (draft()?.dirty || draft()?.pending.size) throw new Error('저장하지 않은 변경이 있어요. 공간·배치에서 먼저 저장해 주세요. 대조와 게시는 저장된 배치를 기준으로 해요.');
 }
 function initializeDraft(event) {
-  state.drafts.set(event.id, { model: clone(event.model), name: event.name, sessionLabel: event.sessionLabel || '', baseName: event.name, baseSession: event.sessionLabel || '', dirty: false, pending: new Set(), conflict: false, baseRevision: event.revision });
+  state.drafts.set(event.id, { model: clone(event.model), name: event.name, sessionLabel: event.sessionLabel || '', baseModel: JSON.stringify(event.model), baseName: event.name, baseSession: event.sessionLabel || '', dirty: false, pending: new Set(), conflict: false, baseRevision: event.revision });
 }
 async function acceptEvent(event, { replaceDraft = false } = {}) {
   if (!event?.id || !event.model) throw new Error('서버가 공연 모델을 보내지 않았어요.');
@@ -596,17 +602,19 @@ async function acceptEvent(event, { replaceDraft = false } = {}) {
   }
   if (replaceDraft || !state.drafts.has(event.id)) initializeDraft(event);
   else {
+    // Without local model changes the server version is taken as is; typed but
+    // unsaved field values live in form memory and stay on screen. With local
+    // changes and a server version that changed too, the local draft stays on
+    // screen and saving is refused until the operator loads the latest
+    // version (see conflictNotice). Revisions that only add photos, reviews or
+    // publications do not change the model and are not conflicts.
     const d = draft();
-    if (!d.dirty && !d.pending.size) { d.model = clone(event.model); d.name = event.name; d.sessionLabel = event.sessionLabel || ''; }
-    else if (d.baseRevision !== event.revision) {
-      d.conflict = true;
-      // Preserve local edits without overwriting another operator's untouched metadata.
-      if (!d.pending.has('space-form')) {
-        if (d.name === d.baseName) { d.name = event.name; state.forms.get(`${event.id}:space`)?.values.delete('event-name'); }
-        if (d.sessionLabel === d.baseSession) { d.sessionLabel = event.sessionLabel || ''; state.forms.get(`${event.id}:space`)?.values.delete('event-session'); }
-      }
-    }
-    d.baseName = event.name; d.baseSession = event.sessionLabel || '';
+    const local = d.dirty || d.name !== d.baseName || d.sessionLabel !== d.baseSession;
+    const moved = JSON.stringify(event.model) !== d.baseModel || event.name !== d.baseName || (event.sessionLabel || '') !== d.baseSession;
+    if (!local) {
+      d.model = clone(event.model); d.name = event.name; d.sessionLabel = event.sessionLabel || '';
+      d.baseModel = JSON.stringify(event.model); d.baseName = event.name; d.baseSession = event.sessionLabel || '';
+    } else if (moved) d.conflict = true;
     d.baseRevision = event.revision;
   }
   const labels = new Set(seats().map(seat => seat.label));
@@ -635,6 +643,7 @@ async function loadProject(id, eventId, { preserve = true } = {}) {
     state.targetId = draft()?.selection?.targetId || draft()?.model.activeTargetId || '';
     state.obstacleId = draft()?.selection?.obstacleId || '';
     state.message = null;
+    if (draft()?.conflict) conflictNotice();
   } catch (error) {
     if (sequence === state.sequence && error.name !== 'AbortError') notify(error.message);
   } finally {
@@ -662,13 +671,29 @@ async function boot() {
   } catch (error) { notify(error.message); }
   finally { if (sequence === state.sequence) { state.loading = false; renderEditor({ capture: false }); } }
 }
-async function recoverConflict(id) {
+// The server's current version of a show, or null when the operator moved on meanwhile.
+async function latestEvent(id) {
   const projectId = state.project?.id;
   const data = await api(`/projects/${pathId(projectId)}`);
-  if (state.event?.id !== id || state.project?.id !== projectId) return;
+  if (state.event?.id !== id || state.project?.id !== projectId) return null;
   const summary = data.project?.events?.find(event => event.id === id);
   const event = summary?.model ? summary : (await api(`/events/${pathId(id)}`)).event;
-  if (state.event?.id === id && event) { await acceptEvent(event); draft().conflict = true; }
+  return state.event?.id === id ? event : null;
+}
+async function recoverConflict(id) {
+  const event = await latestEvent(id);
+  if (event) await acceptEvent(event);
+}
+const CONFLICT_TITLE = '다른 운영자가 이 공연을 바꿨어요';
+function conflictNotice() {
+  state.message = { tone: 'warn', title: CONFLICT_TITLE, message: '내 변경은 아직 저장되지 않았어요. 최신 내용을 불러와야 다시 저장할 수 있어요.', action: ['최신 내용 불러오기', 'open-conflict'] };
+  renderMessage();
+}
+// Saving over another operator's change is never offered: the only way on is
+// to load the latest version, which drops the local changes.
+function blockedByConflict() {
+  if (!draft()?.conflict) return false;
+  conflictNotice(); openDialog('conflict'); return true;
 }
 // Runs a server change; returns true when it succeeded.
 async function mutation(run, success = '') {
@@ -684,7 +709,8 @@ async function mutation(run, success = '') {
     if (error.status === 409 && eventId) {
       try { await recoverConflict(eventId); }
       catch (refreshError) { notify(`${error.message} 최신 자료를 불러오지 못했어요: ${refreshError.message}`, 'error', '동시에 고친 내용이 있어요'); return false; }
-      notify(`${error.message} 서버의 최신 자료를 불러왔고, 입력은 그대로 두었어요. 확인한 뒤 다시 저장해 주세요.`, 'warn', error.code === 'STALE_EVIDENCE' ? '지금 배치로 다시 찍어야 해요' : '다른 운영자가 바꾼 내용이 있어요');
+      if (draft()?.conflict) conflictNotice();
+      else notify(`${error.message} 서버의 최신 자료를 불러왔고, 입력은 그대로 두었어요. 확인한 뒤 다시 저장해 주세요.`, 'warn', error.code === 'STALE_EVIDENCE' ? '지금 배치로 다시 찍어야 해요' : '다른 운영자가 바꾼 내용이 있어요');
     } else {
       if (error.status === 401) state.auth = { ...state.auth, authenticated: false };
       notify(error.message, 'error', error.code ? `처리하지 못했어요 · ${error.code}` : '입력은 그대로 있어요');
@@ -694,6 +720,7 @@ async function mutation(run, success = '') {
 }
 async function saveDraft() {
   const d = draft();
+  if (d.conflict) throw new Error(`${CONFLICT_TITLE}. 최신 내용을 불러온 뒤 다시 저장해 주세요.`);
   // Typed-but-unsaved values in other forms stay marked as unsaved after this save.
   const pending = new Set(d.pending);
   const result = await api(`/events/${pathId(state.event.id)}`, { method: 'PATCH', body: { expectedRevision: state.event.revision, model: d.model, name: d.name, sessionLabel: d.sessionLabel } });
@@ -802,11 +829,13 @@ async function handleSubmit(event) {
       }, '공연을 만들었어요. 적용 회차를 적고 저장해 주세요.');
       if (ok) closeDialog();
     } else if (id === 'space-form') {
+      if (blockedByConflict()) return;
       const m = model3(draft().model), [width, depth, floor] = readVector('stage-size');
       m.venueType = radioValue('venue-type') || m.venueType; m.stageWidth = width; m.stageDepth = depth; m.stageHeight = floor;
       applyModel(m, id); draft().name = value('event-name').trim(); draft().sessionLabel = value('event-session').trim();
       await mutation(async () => { await saveDraft(); forgetForm(id); }, '공간 정보를 저장했어요.');
     } else if (id === 'floor-form') {
+      if (blockedByConflict()) return;
       const labels = selection('floor');
       if (!labels.size) throw new Error('바닥 높이를 바꿀 좌석을 먼저 골라 주세요.');
       const height = number('seat-floor'), m = model3(draft().model);
@@ -814,6 +843,7 @@ async function handleSubmit(event) {
       applyModel(m, id); forgetFields('seat-floor');
       await mutation(async () => { await saveDraft(); forgetForm(id); }, `${labels.size}석의 바닥 높이를 저장했어요.`);
     } else if (id === 'obstacle-form') {
+      if (blockedByConflict()) return;
       const m = model3(draft().model), previous = m.obstacles.find(o => o.id === state.obstacleId);
       if (!previous) throw new Error('고친 설치물을 찾지 못했어요. 다시 골라 주세요.');
       const item = { ...previous, name: value('obstacle-name').trim(), size: readVector('obstacle-size'), position: readVector('obstacle-position') };
@@ -821,6 +851,7 @@ async function handleSubmit(event) {
       applyModel(m, id);
       await mutation(async () => { await saveDraft(); forgetForm(id); }, '설치물을 저장했어요.');
     } else if (id === 'target-form') {
+      if (blockedByConflict()) return;
       const m = model3(draft().model), previous = m.targets.find(t => t.id === state.targetId);
       if (!previous) throw new Error('고친 관람대상을 찾지 못했어요. 다시 골라 주세요.');
       const item = { ...previous, name: value('target-name').trim(), size: readVector('target-size', 2), position: readVector('target-position') };
@@ -829,6 +860,7 @@ async function handleSubmit(event) {
       applyModel(m, id);
       await mutation(async () => { await saveDraft(); forgetForm(id); }, '관람대상을 저장했어요.');
     } else if (id === 'import-form') {
+      if (blockedByConflict()) return;
       const file = $('#model-file').files[0], text = value('model-json').trim();
       if (!file && !text) throw new Error('모델 파일을 고르거나 내용을 붙여 넣어 주세요.');
       if (file && text) throw new Error('모델 파일과 붙여 넣기 중 하나만 써 주세요.');
@@ -953,6 +985,7 @@ async function handleClick(event) {
     else if (action === 'floor-clear') { selection('floor').clear(); captureForms(); forgetFields('seat-floor'); renderEditor({ capture: false }); }
     else if (action === 'scope-matched') { seats().filter(seat => seatReviewStatus(seat.label) === 'matched').forEach(seat => selection('publish').add(seat.label)); renderEditor(); }
     else if (action === 'scope-clear') { selection('publish').clear(); renderEditor(); }
+    else if ((action === 'add-obstacle' || action === 'add-target' || action === 'delete-obstacle' || action === 'delete-target') && blockedByConflict()) return;
     else if (action === 'add-obstacle' || action === 'add-target') {
       captureForms(); const m = model3(draft().model);
       if (action === 'add-obstacle') {
@@ -979,6 +1012,13 @@ async function handleClick(event) {
       if (!selection('publish').size) for (const label of livePublication()?.seatLabels || []) selection('publish').add(label);
       renderEditor();
     } else if (action === 'cancel-republish') { state.republish = false; renderEditor(); }
+    else if (action === 'open-conflict') openDialog('conflict');
+    else if (action === 'confirm-reload') await mutation(async () => {
+      closeDialog();
+      const id = state.event.id, event = await latestEvent(id);
+      if (!event) return;
+      await acceptEvent(event, { replaceDraft: true }); forgetShow(id);
+    }, '최신 내용을 불러왔어요.');
     else if (action?.startsWith('copy-')) {
       const input = document.getElementById(action === 'copy-viewer' ? 'viewer-url' : 'embed-code');
       try { await navigator.clipboard.writeText(input.value); toast('복사했어요.'); }
