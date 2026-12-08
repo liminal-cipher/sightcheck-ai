@@ -980,7 +980,8 @@ async function handleClick(event) {
     }
     if (el.dataset.view) { state.view.mode = el.dataset.view; renderViews(); return; }
     if (el.dataset.eventId) { if (el.dataset.eventId !== state.event?.id) await loadProject(state.project.id, el.dataset.eventId); else { state.menu = null; renderMenu(); } return; }
-    if (el.dataset.projectId) { await loadProject(el.dataset.projectId); return; }
+    // The venue being edited keeps its current show; the menu just lists its shows.
+    if (el.dataset.projectId) { if (el.dataset.projectId === state.project?.id) { state.menu = 'events'; renderMenu(); } else await loadProject(el.dataset.projectId); return; }
     if (el.dataset.seat) {
       const mode = el.dataset.seatMode, label = el.dataset.seat, focused = document.activeElement === el;
       if (mode === 'preview' || mode === 'review') {
