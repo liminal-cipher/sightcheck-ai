@@ -12,9 +12,16 @@ async function body(req) {
   for await(const chunk of req) {bytes+=chunk.length;if(bytes>3*1024*1024) throw new ServiceError('요청은 3MB 이하여야 합니다.',413);chunks.push(chunk);}
   try {const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!input || Array.isArray(input) || typeof input!=='object') throw new Error();return input;} catch {throw new ServiceError('JSON을 읽지 못했습니다.',400);}
 }
-export function createApiHandler({repository=new Repository(process.env.SIGHTCHECK_DATA_DIR || path.resolve('data')),adminToken=process.env.SIGHTCHECK_ADMIN_TOKEN || ''}={}) {
-  const sessions=new Map(),attempts=new Map();
+export function createApiHandler({repository=new Repository(process.env.SIGHTCHECK_DATA_DIR || path.resolve('data')),adminToken=process.env.SIGHTCHECK_ADMIN_TOKEN || '',failureDelayMs=1000}={}) {
+  const sessions=new Map();let pendingFailures=0;
   if(adminToken && adminToken.length<24) throw new Error('SIGHTCHECK_ADMIN_TOKEN은 24자 이상이어야 합니다.');
+  // Every wrong token waits before its answer and only a few may wait at once. With a 24+ character
+  // token this makes guessing hopeless, and unlike a per-address lockout (behind the proxy every
+  // client shares one address) the operator's correct token is never refused.
+  const rejectToken=async()=> {
+    if(pendingFailures>=10) throw new ServiceError('잠시 후 다시 로그인하세요.',429,'RATE_LIMITED');
+    pendingFailures++;try {await new Promise(resolve=>setTimeout(resolve,failureDelayMs));} finally {pendingFailures--;}
+  };
   return async function api(req,res) {
     const send=(status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers});res.end(JSON.stringify(data));};
     try {
@@ -38,14 +45,14 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
         if(req.method==='DELETE') {sessions.delete(cookies.sightcheck_session);send(200,{ok:true},{'Set-Cookie':'sightcheck_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});return true;}
         if(req.method!=='POST') throw new ServiceError('허용하지 않는 요청입니다.',405);
         if(!adminToken) {if(!local) throw new ServiceError('로컬 모드는 이 PC에서만 사용할 수 있습니다.',403);send(200,{authenticated:true});return true;}
-        const input=await body(req),key=req.socket.remoteAddress;
-        const attempt=attempts.get(key);if(attempt?.until>Date.now()&&attempt.count>=10) throw new ServiceError('잠시 후 다시 로그인하세요.',429);
-        if(typeof input.token!=='string'||!equal(input.token,adminToken)) {attempts.set(key,{count:attempt?.until>Date.now()?attempt.count+1:1,until:Date.now()+60000});throw new ServiceError('운영자 접근 키가 올바르지 않습니다.',401);}
-        attempts.delete(key);for(const [id,expiry] of sessions)if(expiry<Date.now())sessions.delete(id);
+        const input=await body(req);
+        if(typeof input.token!=='string'||!equal(input.token,adminToken)) {await rejectToken();throw new ServiceError('운영자 접근 키가 올바르지 않습니다.',401);}
+        for(const [id,expiry] of sessions)if(expiry<Date.now())sessions.delete(id);
         const id=randomBytes(32).toString('hex');sessions.set(id,Date.now()+8*3600000);
         const secure=req.socket.encrypted||req.headers['x-forwarded-proto']==='https';
         send(200,{authenticated:true},{'Set-Cookie':`sightcheck_session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure?'; Secure':''}`});return true;
       }
+      if(!isPublic&&!authenticated&&adminToken&&bearer) await rejectToken();
       if(!isPublic&&!authenticated) throw new ServiceError(adminToken?'운영자 로그인이 필요합니다.':'로컬 모드는 이 PC에서만 사용할 수 있습니다.',adminToken?401:403,'AUTH_REQUIRED');
       if(pathname==='/api/v1/convert'||pathname==='/api/v1/sightline') {if(req.method!=='POST') throw new ServiceError('POST 요청이 필요합니다.',405);const input=await body(req);send(200,pathname.endsWith('/convert')?convertPlan(input):calculateSeat(input));return true;}
       if(pathname==='/api/v1/projects') {if(req.method==='GET')send(200,await repository.listProjects());else if(req.method==='POST')send(201,await repository.createProject(await body(req)));else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;}

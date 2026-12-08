@@ -134,3 +134,18 @@ test('local mode refuses requests that came through a proxy',async()=>{
     }
   }finally{await close();}
 });
+test('wrong tokens are slowed down but never lock out the operator',async()=>{
+  const {repository}=await fixture(),token='test-only-key-with-more-than-24-characters';
+  const quick=await listen(createApiHandler({repository,adminToken:token,failureDelayMs:20})),slow=await listen(createApiHandler({repository,adminToken:token,failureDelayMs:400}));
+  const login=(base,value)=>fetch(`${base}/api/v1/auth`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:value})});
+  try {
+    for(let i=0;i<12;i++) assert.equal((await login(quick.base,`wrong-${i}`)).status,401);
+    assert.equal((await login(quick.base,token)).status,200);
+    const started=Date.now();assert.equal((await fetch(`${slow.base}/api/v1/projects`,{headers:{Authorization:'Bearer wrong-token'}})).status,401);assert.ok(Date.now()-started>=350);
+    const waiting=Array.from({length:10},(_,i)=>login(slow.base,`guess-${i}`));await new Promise(r=>setTimeout(r,150));
+    const limited=await login(slow.base,'one-more-guess');assert.equal(limited.status,429);assert.equal((await limited.json()).code,'RATE_LIMITED');
+    assert.equal((await fetch(`${slow.base}/api/v1/projects`,{headers:{Authorization:'Bearer wrong-token'}})).status,429);
+    assert.equal((await login(slow.base,token)).status,200);assert.equal((await fetch(`${slow.base}/api/v1/projects`,{headers:{Authorization:`Bearer ${token}`}})).status,200);
+    assert.deepEqual((await Promise.all(waiting)).map(r=>r.status),Array(10).fill(401));
+  }finally{await quick.close();await slow.close();}
+});
