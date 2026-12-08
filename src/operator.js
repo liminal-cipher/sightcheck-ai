@@ -127,7 +127,7 @@ const formSubject = form => form === 'obstacle-form' ? state.obstacleId : form =
 function captureForms() {
   const values = state.forms.get(formKey())?.values || new Map();
   for (const root of formRoots()) root.querySelectorAll('input[id],select[id],textarea[id]').forEach(input => {
-    if (input.type === 'file' || input.type === 'password' || input.readOnly) return;
+    if (input.type === 'file' || input.type === 'password' || (input.readOnly && input.dataset.busyLock === undefined)) return;
     if (!edited(input)) { values.delete(input.id); return; }
     const form = input.form?.id || '';
     values.set(input.id, { form, subject: formSubject(form), ...(isToggle(input) ? { checked: input.checked } : { value: input.value }) });
@@ -231,11 +231,18 @@ function renderChrome() {
   $('#workspace').setAttribute('aria-busy', String(state.busy || state.loading));
   applyBusy();
 }
+// While a save or load runs, nothing can be changed: the page re-renders when it
+// ends, so typing during it would be lost. Text fields turn read-only (they keep
+// focus and look) and are marked so the lock is lifted again afterwards.
 function applyBusy() {
   const blocked = state.busy || state.loading;
-  $('#operator-app').querySelectorAll('button, select, input[type="file"]').forEach(el => {
+  $('#operator-app').querySelectorAll('button, select, input[type="file"], input[type="checkbox"], input[type="radio"]').forEach(el => {
     if (['dismiss', 'close-dialog'].includes(el.dataset.action)) return;
     el.disabled = blocked || el.hasAttribute('data-off');
+  });
+  $('#operator-app').querySelectorAll('input:not([type="file"]):not([type="checkbox"]):not([type="radio"]), textarea').forEach(el => {
+    if (blocked && !el.readOnly) { el.readOnly = true; el.dataset.busyLock = ''; }
+    else if (!blocked && el.dataset.busyLock !== undefined) { el.readOnly = false; delete el.dataset.busyLock; }
   });
 }
 
