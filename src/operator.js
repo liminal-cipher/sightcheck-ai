@@ -35,8 +35,9 @@ const selectField = (id, text, options, selected) => `<label class="field" for="
 // 12 → "12.0", 0.25 → "0.25"; computed values can carry float noise, so cap at 6 decimals.
 const metres = v => typeof v === 'number' && Number.isFinite(v) ? (Number.isInteger(v) ? v.toFixed(1) : String(Number(v.toFixed(6)))) : '';
 // o.nudge (e.g. 0.1) adds up/down arrow buttons and makes the arrow keys step
-// by the same amount; o.min (sizes use 0) is the lowest value they reach. The
-// buttons skip the tab order because the keys already cover them.
+// by the same amount; o.min (one value, or one per box) is the lowest value
+// they reach, the model's own minimum (SIZE_LIMITS). The buttons skip the tab
+// order because the keys already cover them.
 const chevron = up => `<svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true"><path d="${up ? 'M0.5 4.5 4 1 7.5 4.5' : 'M0.5 0.5 4 4 7.5 0.5'}" fill="none" stroke="currentColor" stroke-width="1.25"/></svg>`;
 const nudgeAttrs = o => `data-nudge="${o.nudge}"${o.min === undefined ? '' : ` min="${o.min}"`}`;
 const stepper = (id, aria, step) => `<span class="stepper">${[[true, 1], [false, -1]].map(([up, sign]) => `<button type="button" tabindex="-1" data-nudge-for="${id}" data-delta="${sign * step}" aria-label="${escape(`${aria} ${step} ${up ? '올리기' : '내리기'}`)}">${chevron(up)}</button>`).join('')}</span>`;
@@ -45,7 +46,17 @@ const measureBox = (id, name, value, aria, o) => {
   if (!o.nudge) return `<label class="input affix" for="${id}">${body}</label>`;
   return `<div class="input affix has-stepper"><label class="affix-body" for="${id}">${body}</label>${stepper(id, aria, o.nudge)}</div>`;
 };
-const measures = (prefix, text, values, names, help = '', o = {}) => `<fieldset class="field">${`<legend class="label">${escape(text)}</legend>`}<div class="measures">${names.map((name, i) => measureBox(`${prefix}-${i}`, name, values?.[i], `${text} ${name}`, o)).join('')}</div>${help ? `<small class="help">${escape(help)}</small>` : ''}</fieldset>`;
+// Bounds that Model.validateModel (schema 3) applies. Out-of-range obstacle and
+// target sizes are rejected there; stage values would be swapped for defaults
+// without a word, so all are checked before saving.
+const SIZE_LIMITS = { stage: [[2, 200], [1, 150], [0, 3]], obstacle: [.02, 200], target: [.1, 200] };
+function checkSizes(values, names, what, limits) {
+  values.forEach((v, i) => {
+    const [min, max] = Array.isArray(limits[0]) ? limits[i] : limits;
+    if (v < min || v > max) throw new Error(`${what} ${names[i]}${hasFinalConsonant(names[i]) ? '은' : '는'} ${min}~${max}m 사이로 적어 주세요.`);
+  });
+}
+const measures = (prefix, text, values, names, help = '', o = {}) => `<fieldset class="field">${`<legend class="label">${escape(text)}</legend>`}<div class="measures">${names.map((name, i) => measureBox(`${prefix}-${i}`, name, values?.[i], `${text} ${name}`, { ...o, min: Array.isArray(o.min) ? o.min[i] : o.min })).join('')}</div>${help ? `<small class="help">${escape(help)}</small>` : ''}</fieldset>`;
 const check = (id, text, checked = false, required = false) => `<label class="check" for="${id}"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} ${required ? 'required' : ''}><span>${escape(text)}</span></label>`;
 const choices = (name, options, selected, className = '') => `<div class="choices ${className}">${options.map(([v, title, desc]) => `<label class="choice" for="${name}-${v}"><input type="radio" id="${name}-${v}" name="${name}" value="${v}" ${v === selected ? 'checked' : ''}><span class="choice-title">${escape(title)}</span>${desc ? `<span class="choice-desc">${escape(desc)}</span>` : ''}</label>`).join('')}</div>`;
 const radioValue = name => document.querySelector(`input[name="${name}"]:checked`)?.value || '';
@@ -289,7 +300,7 @@ function spacePanel() {
     ${field('event-name', '공연 이름', d.name, { required: true, max: 80 })}
     ${field('event-session', '적용 회차', d.sessionLabel === NO_SESSION ? '' : d.sessionLabel, { required: true, max: 120, placeholder: '예: 10월 8일 저녁 회차' })}
     <div class="field">${label('공간 종류')}${choices('venue-type', VENUE_TYPES, m.venueType || 'theatre', 'segmented')}</div>
-    ${measures('stage-size', '무대 크기 (m)', [m.stageWidth, m.stageDepth, m.stageHeight ?? .6], ['폭', '깊이', '바닥'], '', { nudge: .1, min: 0 })}
+    ${measures('stage-size', '무대 크기 (m)', [m.stageWidth, m.stageDepth, m.stageHeight ?? .6], ['폭', '깊이', '바닥'], '', { nudge: .1, min: SIZE_LIMITS.stage.map(([min]) => min) })}
     <hr class="rule">
     <div class="stack tight">${label('도면')}<p>${escape(m.name)} · ${seats().length}석</p><div>${button('다른 도면 불러오기', 'open-import', 'outline compact')}</div></div>
   </div><div class="panel-actions">${submit('저장', 'primary grow')}</div></form>`;
@@ -317,7 +328,7 @@ function obstaclePanel() {
   if (!obstacle) return `<div class="panel"><div class="panel-body">${layoutTabs(m)}<p class="muted">아직 설치물이 없어요. 난간·카메라·스피커처럼 시야를 가릴 수 있는 것을 더해 주세요.</p>${list}</div></div>`;
   return `<form class="panel" id="obstacle-form"><div class="panel-body">${layoutTabs(m)}${list}<hr class="rule">
     ${field('obstacle-name', '이름', obstacle.name, { required: true, max: 40 })}
-    ${measures('obstacle-size', '크기 (m)', obstacle.size, ['폭', '높이', '깊이'], '', { nudge: .1, min: 0 })}
+    ${measures('obstacle-size', '크기 (m)', obstacle.size, ['폭', '높이', '깊이'], '', { nudge: .1, min: SIZE_LIMITS.obstacle[0] })}
     ${measures('obstacle-position', '위치 (m)', obstacle.position, ['좌우', '높이', '앞뒤'], '물체의 가운데를 기준으로 적어 주세요.', { nudge: .1 })}
   </div><div class="panel-actions">${button('삭제', 'delete-obstacle', 'text muted')}${submit('저장', 'primary grow')}</div></form>`;
 }
@@ -330,7 +341,7 @@ function targetPanel() {
   return `<form class="panel" id="target-form"><div class="panel-body">${layoutTabs(m)}
     <div class="list">${items.map(item => `<button type="button" class="list-row" data-target="${escape(item.id)}" aria-pressed="${item.id === state.targetId}">${escape(item.name)}${(m.activeTargetId || items[0].id) === item.id ? '<small>처음 보여 줌</small>' : ''}</button>`).join('')}</div><div>${button('+ 관람대상 추가', 'add-target', 'text')}</div><hr class="rule">
     ${field('target-name', '이름', target.name, { required: true, max: 80 })}
-    ${measures('target-size', '크기 (m)', target.size, ['폭', '높이'], '', { nudge: .1, min: 0 })}
+    ${measures('target-size', '크기 (m)', target.size, ['폭', '높이'], '', { nudge: .1, min: SIZE_LIMITS.target[0] })}
     ${measures('target-position', '위치 (m)', target.position, ['좌우', '높이', '앞뒤'], '영역의 가운데를 기준으로 적어 주세요.', { nudge: .1 })}
     ${check('target-default', '관객 화면에 처음 보여 줄 대상', isDefault)}
   </div><div class="panel-actions">${items.length > 1 ? button('삭제', 'delete-target', 'text muted') : ''}${submit('저장', 'primary grow')}</div></form>`;
@@ -831,6 +842,7 @@ async function handleSubmit(event) {
     } else if (id === 'space-form') {
       if (blockedByConflict()) return;
       const m = model3(draft().model), [width, depth, floor] = readVector('stage-size');
+      checkSizes([width, depth, floor], ['폭', '깊이', '바닥'], '무대', SIZE_LIMITS.stage);
       m.venueType = radioValue('venue-type') || m.venueType; m.stageWidth = width; m.stageDepth = depth; m.stageHeight = floor;
       applyModel(m, id); draft().name = value('event-name').trim(); draft().sessionLabel = value('event-session').trim();
       await mutation(async () => { await saveDraft(); forgetForm(id); }, '공간 정보를 저장했어요.');
@@ -847,6 +859,7 @@ async function handleSubmit(event) {
       const m = model3(draft().model), previous = m.obstacles.find(o => o.id === state.obstacleId);
       if (!previous) throw new Error('고친 설치물을 찾지 못했어요. 다시 골라 주세요.');
       const item = { ...previous, name: value('obstacle-name').trim(), size: readVector('obstacle-size'), position: readVector('obstacle-position') };
+      checkSizes(item.size, ['폭', '높이', '깊이'], '설치물', SIZE_LIMITS.obstacle);
       m.obstacles = m.obstacles.map(o => o.id === previous.id ? item : o);
       applyModel(m, id);
       await mutation(async () => { await saveDraft(); forgetForm(id); }, '설치물을 저장했어요.');
@@ -855,6 +868,7 @@ async function handleSubmit(event) {
       const m = model3(draft().model), previous = m.targets.find(t => t.id === state.targetId);
       if (!previous) throw new Error('고친 관람대상을 찾지 못했어요. 다시 골라 주세요.');
       const item = { ...previous, name: value('target-name').trim(), size: readVector('target-size', 2), position: readVector('target-position') };
+      checkSizes(item.size, ['폭', '높이'], '관람대상', SIZE_LIMITS.target);
       m.targets = m.targets.map(t => t.id === previous.id ? item : t);
       if ($('#target-default').checked) m.activeTargetId = item.id;
       applyModel(m, id);
