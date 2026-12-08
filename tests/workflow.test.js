@@ -106,7 +106,7 @@ test('HTTP operator authentication, cookie attributes, origin guard, public read
   try {
     assert.equal((await fetch(`${base}/api/v1/projects`)).status,401);
     const login=await fetch(`${base}/api/v1/auth`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});assert.equal(login.status,200);
-    const cookie=login.headers.get('set-cookie');assert.ok(cookie.includes('HttpOnly'));assert.ok(cookie.includes('SameSite=Strict'));
+    const cookie=login.headers.get('set-cookie');assert.ok(cookie.includes('HttpOnly'));assert.ok(cookie.includes('SameSite=Strict'));assert.match(cookie,/; Secure/);
     assert.equal((await fetch(`${base}/api/v1/projects`,{headers:{Cookie:cookie.split(';')[0]}})).status,200);
     const options={method:'PATCH',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`,Origin:base},body:JSON.stringify({expectedRevision:1,sessionLabel:'HTTP 검증 회차'})};
     assert.equal((await fetch(`${base}/api/v1/events/${event.id}`,{...options,headers:{...options.headers,Origin:'https://evil.example'}})).status,403);

@@ -62,8 +62,8 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
         if(typeof input.token!=='string'||!equal(input.token,adminToken)) {await rejectToken();throw new ServiceError('운영자 접근 키가 올바르지 않습니다.',401);}
         for(const [id,expiry] of sessions)if(expiry<Date.now())sessions.delete(id);
         const id=randomBytes(32).toString('hex');sessions.set(id,Date.now()+8*3600000);
-        const secure=req.socket.encrypted||req.headers['x-forwarded-proto']==='https';
-        send(200,{authenticated:true},{'Set-Cookie':`sightcheck_session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure?'; Secure':''}`});return true;
+        // Token mode is only for use behind HTTPS, so the session cookie is always Secure.
+        send(200,{authenticated:true},{'Set-Cookie':`sightcheck_session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800; Secure`});return true;
       }
       if(!isPublic&&!authenticated&&adminToken&&bearer) await rejectToken();
       if(!isPublic&&!authenticated) throw new ServiceError(adminToken?'운영자 로그인이 필요합니다.':'로컬 모드는 이 PC에서만 사용할 수 있습니다.',adminToken?401:403,'AUTH_REQUIRED');
