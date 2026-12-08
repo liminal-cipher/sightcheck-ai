@@ -757,15 +757,20 @@ async function mutation(run, success = '') {
 }
 // Saves the draft, or another model in its place (an import), which then
 // becomes the draft only once the server has accepted it.
-async function saveDraft(model = draft().model) {
+// A form save sends its candidate model (and name and session) without
+// putting it in the draft first, so a failed save, a 409 included, leaves the
+// draft as it was and the typing in form memory: saving again then applies
+// the typing to whatever the server holds by then.
+async function saveDraft(model = draft().model, { name = draft().name, sessionLabel = draft().sessionLabel, form = '' } = {}) {
   const d = draft();
   if (d.conflict) throw new Error(`${CONFLICT_TITLE}. 최신 내용을 불러온 뒤 다시 저장해 주세요.`);
   // Typed-but-unsaved values in other forms stay marked as unsaved after this save.
-  const pending = new Set(d.pending);
-  const result = await api(`/events/${pathId(state.event.id)}`, { method: 'PATCH', body: { expectedRevision: state.event.revision, model, name: d.name, sessionLabel: d.sessionLabel } });
+  const pending = new Set(d.pending); pending.delete(form);
+  const result = await api(`/events/${pathId(state.event.id)}`, { method: 'PATCH', body: { expectedRevision: state.event.revision, model: Model.validateModel(model), name, sessionLabel } });
   await acceptEvent(result.event, { replaceDraft: true });
   draft().pending = pending;
 }
+const saveForm = (form, model, success, meta = {}) => mutation(async () => { await saveDraft(model, { ...meta, form }); forgetForm(form); }, success);
 // Publications made before the summary listed its seats: read them from the public snapshot.
 async function loadPublishedSeats() {
   const live = livePublication(), id = state.event?.id;
@@ -872,16 +877,14 @@ async function handleSubmit(event) {
       const m = model3(draft().model), [width, depth, floor] = readVector('stage-size');
       checkSizes([width, depth, floor], ['폭', '깊이', '바닥'], '무대', SIZE_LIMITS.stage);
       m.venueType = radioValue('venue-type') || m.venueType; m.stageWidth = width; m.stageDepth = depth; m.stageHeight = floor;
-      applyModel(m, id); draft().name = value('event-name').trim(); draft().sessionLabel = value('event-session').trim();
-      await mutation(async () => { await saveDraft(); forgetForm(id); }, '공간 정보를 저장했어요.');
+      await saveForm(id, m, '공간 정보를 저장했어요.', { name: value('event-name').trim(), sessionLabel: value('event-session').trim() });
     } else if (id === 'floor-form') {
       if (blockedByConflict()) return;
       const labels = selection('floor');
       if (!labels.size) throw new Error('바닥 높이를 바꿀 좌석을 먼저 골라 주세요.');
       const height = number('seat-floor'), m = model3(draft().model);
       m.seats = m.seats.map(seat => labels.has(seat.label) ? { ...seat, floor: height } : seat);
-      applyModel(m, id); forgetFields('seat-floor');
-      await mutation(async () => { await saveDraft(); forgetForm(id); }, `${labels.size}석의 바닥 높이를 저장했어요.`);
+      await saveForm(id, m, `${labels.size}석의 바닥 높이를 저장했어요.`);
     } else if (id === 'obstacle-form') {
       if (blockedByConflict()) return;
       const m = model3(draft().model), previous = m.obstacles.find(o => o.id === state.obstacleId);
@@ -889,8 +892,7 @@ async function handleSubmit(event) {
       const item = { ...previous, name: value('obstacle-name').trim(), size: readVector('obstacle-size'), position: readVector('obstacle-position') };
       checkSizes(item.size, ['폭', '높이', '깊이'], '설치물', SIZE_LIMITS.obstacle);
       m.obstacles = m.obstacles.map(o => o.id === previous.id ? item : o);
-      applyModel(m, id);
-      await mutation(async () => { await saveDraft(); forgetForm(id); }, '설치물을 저장했어요.');
+      await saveForm(id, m, '설치물을 저장했어요.');
     } else if (id === 'target-form') {
       if (blockedByConflict()) return;
       const m = model3(draft().model), previous = m.targets.find(t => t.id === state.targetId);
@@ -899,8 +901,7 @@ async function handleSubmit(event) {
       checkSizes(item.size, ['폭', '높이'], '관람대상', SIZE_LIMITS.target);
       m.targets = m.targets.map(t => t.id === previous.id ? item : t);
       if ($('#target-default').checked) m.activeTargetId = item.id;
-      applyModel(m, id);
-      await mutation(async () => { await saveDraft(); forgetForm(id); }, '관람대상을 저장했어요.');
+      await saveForm(id, m, '관람대상을 저장했어요.');
     } else if (id === 'import-form') {
       if (blockedByConflict()) return;
       const file = $('#model-file').files[0], text = value('model-json').trim();
@@ -1059,7 +1060,7 @@ async function handleClick(event) {
         if (m.activeTargetId === state.targetId) m.activeTargetId = m.targets[0].id;
         state.targetId = m.targets[0].id; draft().pending.delete('target-form'); forgetFields('target-');
       }
-      applyModel(m); await mutation(saveDraft, '지우고 저장했어요.');
+      await mutation(() => saveDraft(m), '지우고 저장했어요.');
     } else if (action === 'republish') {
       state.republish = true; forgetFields('publication-rights');
       if (!selection('publish').size) for (const label of livePublication()?.seatLabels || []) selection('publish').add(label);
