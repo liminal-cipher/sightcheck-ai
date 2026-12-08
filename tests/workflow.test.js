@@ -259,3 +259,21 @@ test('the metrics route is rate limited per publication',async()=>{
     assert.equal((await repository.eventStats(event.id)).stats.view,3);
   }finally{await close();}
 });
+test('stopped publications keep only a small stub; reviews per event are capped',async()=>{
+  const {dir,repository,event}=await fixture(),file=path.join(dir,'state.json');
+  let current=(await repository.updateEvent(event.id,{expectedRevision:1,sessionLabel:'보관 회차'})).event;
+  const first=await repository.publish(event.id,demoInput(current));await repository.metric(first.publication.slug,{kind:'view'});await repository.close();
+  const second=await repository.publish(event.id,demoInput(first.event));
+  const stored=JSON.parse(await readFile(file,'utf8')).publications;
+  assert.equal(stored[0].active,false);assert.equal(stored[0].model,undefined);assert.equal(stored[0].evidence,undefined);assert.equal(stored[0].seatMapping,undefined);assert.equal(stored[0].slug,first.publication.slug);
+  assert.ok(stored[1].active&&stored[1].model);
+  await assert.rejects(repository.publication(first.publication.slug),e=>e.status===410&&e.code==='PUBLICATION_STOPPED');
+  assert.equal((await repository.publication(second.publication.slug)).publication.model.seats.length,2);
+  current=(await repository.unpublish(event.id,{expectedRevision:second.event.revision})).event;
+  assert.equal(JSON.parse(await readFile(file,'utf8')).publications.filter(p=>p.model).length,0);
+  await assert.rejects(repository.publication(second.publication.slug),e=>e.status===410);
+  assert.equal((await repository.eventStats(event.id)).stats.view,1);
+  const state=JSON.parse(await readFile(file,'utf8')),stale={id:'old',evidenceId:'old',seatLabel:'C3',targetId:'stage',modelHash:'old',status:'matched',note:'이전 기록',createdAt:'2026-10-01T00:00:00.000Z'};
+  state.projects[0].events[0].reviews=Array.from({length:1000},()=>stale);await writeFile(file,JSON.stringify(state));
+  await assert.rejects(repository.addReview(event.id,{expectedRevision:current.revision,evidenceId:'old',status:'matched',note:'한도 초과 시도'}),e=>e.status===422&&/1000개/.test(e.message));
+});

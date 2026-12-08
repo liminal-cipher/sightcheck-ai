@@ -16,7 +16,10 @@ const text = (value,name,max=100) => {
 };
 const now = () => new Date().toISOString();
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
-const LOCK_STALE_MS=10000,LOCK_WAIT_MS=15000;
+const LOCK_STALE_MS=10000,LOCK_WAIT_MS=15000,MAX_REVIEWS=1000;
+// A stopped publication keeps what old links (410), stats and history use; its model, photo
+// evidence and seat mapping copies are dropped so stopped snapshots stop piling up.
+const retire = p => {p.active=false;delete p.model;delete p.evidence;delete p.seatMapping;};
 // Flush to disk before the file is renamed into place, so a crash cannot leave an empty state.json.
 async function writeDurable(file,data) {
   const handle=await open(file,'w',0o600);
@@ -177,13 +180,14 @@ export class Repository {
   });}
   addReview(id,input) {return this.transact(s=> {
     const {project,event}=this.event(s,id);checkRevision(event,input.expectedRevision);
+    if(event.reviews.length>=MAX_REVIEWS) fail(`공연당 현장 대조 기록 한도는 ${MAX_REVIEWS}개입니다.`);
     const evidence=event.evidence.find(e=>e.id===input.evidenceId);
     if(!evidence || evidence.modelHash!==geometryHash(event.model)) fail('현재 배치에서 촬영·등록한 사진이 필요합니다.',409,'STALE_EVIDENCE');
     if(!['matched','mismatch'].includes(input.status)) fail('현장 대조 결과를 선택하세요.');
     const review={id:randomUUID(),evidenceId:evidence.id,seatLabel:evidence.seatLabel,targetId:evidence.targetId,modelHash:evidence.modelHash,status:input.status,note:text(input.note,'대조 내용',800),createdAt:now()};
     event.reviews.push(review);
     const published=s.publications.find(p=>p.slug===event.publication?.slug);
-    if(input.status==='mismatch' && published?.modelHash===review.modelHash && published.model.seats.some(seat=>seat.label===review.seatLabel) && published.model.targets.some(target=>target.id===review.targetId)) event.publication.needsReview=true;
+    if(input.status==='mismatch' && published?.model && published.modelHash===review.modelHash && published.model.seats.some(seat=>seat.label===review.seatLabel) && published.model.targets.some(target=>target.id===review.targetId)) event.publication.needsReview=true;
     return this.touch(project,event);
   });}
   publish(id,input) {return this.transact(s=> {
@@ -201,7 +205,7 @@ export class Repository {
       if(input.mode==='reviewed' && (review?.status!=='matched' || !photo || Math.abs(photo.eyeHeightM-1.2)>.001)) fail(`${label}: 현재 배치·눈높이 1.2m의 현장 사진과 일치 대조 기록이 필요합니다.`,422,'REVIEW_REQUIRED');
       if(review?.status==='matched' && photo) evidence.push({seatLabel:label,targetId:photo.targetId,assetId:photo.sharePhoto?photo.assetId:null,capturedAt:photo.capturedAt,eyeHeightM:photo.eyeHeightM,lens:photo.lens,reviewedAt:review.createdAt});
     }
-    if(event.publication) {const old=s.publications.find(p=>p.slug===event.publication.slug);if(old)old.active=false;}
+    for(const old of s.publications) if(old.eventId===id) retire(old);
     const model=structuredClone(event.model);model.seats=model.seats.filter(seat=>selected.includes(seat.label));model.labels=model.seats.map(x=>x.label);
     // Reviewed publication covers only the target compared against the site photo.
     if(input.mode==='reviewed') model.targets=model.targets.filter(target=>target.id===model.activeTargetId);
@@ -213,7 +217,7 @@ export class Repository {
   });}
   unpublish(id,input) {return this.transact(s=> {
     const {project,event}=this.event(s,id);checkRevision(event,input.expectedRevision);
-    const p=s.publications.find(p=>p.slug===event.publication?.slug);if(p)p.active=false;
+    for(const p of s.publications) if(p.eventId===id) retire(p);
     event.publication=null;return this.touch(project,event);
   });}
   livePublication(s,slug) {
