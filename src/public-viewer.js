@@ -24,8 +24,13 @@ const analyses = new Map();
 
 const metric = kind => fetch(`/api/v1/publications/${encodeURIComponent(slug)}/metrics`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind})}).catch(() => {});
 function announce(type, extra = {}) {
-  if (window.parent === window || !publication) return;
-  for (const origin of new Set([location.origin, ...publication.allowedOrigins])) window.parent.postMessage({namespace: 'sightcheck', version: 1, type, publicationId: slug, ...extra}, origin);
+  if (window.parent === window) return;
+  const message = {namespace: 'sightcheck', version: 1, type, publicationId: slug, ...extra};
+  // When the first load failed there are no allowed origins to address, but
+  // the host still needs to know the widget is off and how tall it is. Only
+  // those two messages go out, and they carry nothing from a publication.
+  if (!publication) { if (stopped && (type === 'unavailable' || type === 'resize')) window.parent.postMessage(message, '*'); return; }
+  for (const origin of new Set([location.origin, ...publication.allowedOrigins])) window.parent.postMessage(message, origin);
 }
 const analysis = index => {
   if (!analyses.has(index)) analyses.set(index, analyzeSightline(model, seats[index], LAYOUT, EYE_HEIGHT, targetId));
@@ -167,6 +172,7 @@ function stop(message) {
   $('view-content').innerHTML = panel('지금은 시야를 볼 수 없어요', message, '<button type="button" class="button-outline" data-action="retry">다시 확인</button>');
   $('details').innerHTML = '';
   announce('unavailable');
+  reportHeight();
 }
 
 async function load() {
@@ -213,7 +219,7 @@ window.addEventListener('message', event => {
 
 // The host page sizes the iframe from this message, so the widget never
 // shows an inner scrollbar when its state changes height.
-const reportHeight = () => announce('resize', {height: Math.ceil(document.querySelector('.widget').getBoundingClientRect().height)});
+function reportHeight() { announce('resize', {height: Math.ceil(document.querySelector('.widget').getBoundingClientRect().height)}); }
 new ResizeObserver(reportHeight).observe(document.querySelector('.widget'));
 
 async function checkPublication() {
