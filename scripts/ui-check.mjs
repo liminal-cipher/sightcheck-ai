@@ -1,0 +1,600 @@
+// Headless browser check of the built app: the audience widget (through the
+// booking page example), its error states, and the operator studio.
+//
+//   npm run test:ui -- [--only <group>[,<group>]] [--shots <dir>] [--headed] [--keep]
+//
+// Each run seeds the demo into a new temporary data directory, starts
+// scripts/serve.mjs on a free port with it, and removes both at the end.
+// Exit codes: 0 all passed, 1 a check failed, 2 setup problem (no build, old
+// Node, bad option, server did not start), 3 no browser found, 130 interrupted.
+import { spawn } from 'node:child_process';
+import { existsSync, statSync, readdirSync } from 'node:fs';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { findBrowser, launchBrowser, BrowserNotFoundError } from './cdp-browser.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DEMO_PROJECT = '가상 도입 시연 공간';
+const DEMO_EVENT = '뮤지컬 · 가상 배치';
+const GROUPS = [
+  ['widget', '관객 위젯 (예매 화면 예시 /integration.html)'],
+  ['no-webgl', 'WebGL이 없는 브라우저의 위젯'],
+  ['operator-1280', '운영 스튜디오 1280×720'],
+  ['operator-1440', '운영 스튜디오 1440×900'],
+  // Last: it stops the demo publication.
+  ['errors', '위젯 오류 안내 (/viewer.html)'],
+];
+const EXIT = { failed: 1, setup: 2, noBrowser: 3, interrupted: 130 };
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+class SetupError extends Error {
+  constructor(message, code = EXIT.setup) { super(message); this.code = code; }
+}
+
+// ---- options -----------------------------------------------------------------
+function usage() {
+  return `사용법: npm run test:ui -- [옵션]
+  --only <이름>   일부만 실행 (쉼표로 여러 개): ${GROUPS.map(([name]) => name).join(', ')}, operator
+  --shots <폴더>  단계마다 PNG 화면을 저장
+  --headed        브라우저 창을 띄워서 실행
+  --keep          임시 데이터 폴더를 지우지 않고 경로를 알려 줌
+브라우저 경로는 SIGHTCHECK_CHROME 환경 변수로 정할 수 있어요.`;
+}
+function parseArgs(argv) {
+  const options = { only: [], shots: null, headed: false, keep: false };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const valueOf = () => { const value = argv[++i]; if (!value || value.startsWith('--')) throw new SetupError(`${arg} 뒤에 값이 필요해요.\n${usage()}`); return value; };
+    if (arg === '--only') options.only.push(...valueOf().split(',').map(s => s.trim()).filter(Boolean));
+    else if (arg === '--shots') options.shots = path.resolve(valueOf());
+    else if (arg === '--headed') options.headed = true;
+    else if (arg === '--keep') options.keep = true;
+    else if (arg === '--help' || arg === '-h') { console.log(usage()); process.exit(0); }
+    else throw new SetupError(`모르는 옵션이에요: ${arg}\n${usage()}`);
+  }
+  const names = GROUPS.map(([name]) => name);
+  for (const token of options.only) {
+    if (!names.some(name => name === token || name.startsWith(`${token}-`))) throw new SetupError(`--only에 없는 이름이에요: ${token}\n${usage()}`);
+  }
+  options.groups = options.only.length ? names.filter(name => options.only.some(token => name === token || name.startsWith(`${token}-`))) : names;
+  return options;
+}
+
+// ---- processes and temporary files --------------------------------------------
+const resources = { browsers: [], server: null, tempDir: null, profiles: [] };
+let cleaning = null, interrupted = false;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
+  });
+}
+function childEnv(dataDir, port) {
+  const env = { ...process.env, SIGHTCHECK_DATA_DIR: dataDir, SIGHTCHECK_HOST: '127.0.0.1', SIGHTCHECK_PORT: String(port) };
+  // Token mode would need a login; the checks use local mode.
+  delete env.SIGHTCHECK_ADMIN_TOKEN;
+  return env;
+}
+function runNode(script, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [script], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let output = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { output += chunk; });
+    child.once('error', reject);
+    child.once('exit', code => code === 0 ? resolve(output) : reject(new SetupError(`${script} 실패 (코드 ${code}):\n${output.trim()}`)));
+  });
+}
+async function startServer(env, base) {
+  const child = spawn(process.execPath, ['scripts/serve.mjs'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  resources.server = { child, exited };
+  let output = '';
+  child.stdout.on('data', chunk => { output = (output + chunk).slice(-4000); });
+  child.stderr.on('data', chunk => { output = (output + chunk).slice(-4000); });
+  for (const start = Date.now(); Date.now() - start < 15000;) {
+    if (child.exitCode !== null) throw new SetupError(`앱 서버가 바로 종료됐어요:\n${output.trim()}`);
+    try { if ((await fetch(`${base}/api/health`)).ok) return; } catch {}
+    await sleep(150);
+  }
+  throw new SetupError(`앱 서버가 15초 안에 응답하지 않았어요:\n${output.trim()}`);
+}
+async function removeDir(dir) {
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(error => console.error(`임시 폴더를 지우지 못했어요: ${dir} (${error.message})`));
+}
+function cleanup(keep) {
+  cleaning ??= (async () => {
+    await Promise.all(resources.browsers.map(browser => browser.close().catch(() => {})));
+    const server = resources.server;
+    if (server && server.child.exitCode === null && server.child.signalCode === null) {
+      server.child.kill();
+      await Promise.race([server.exited, sleep(5000)]);
+    }
+    for (const profile of resources.profiles) await removeDir(profile);
+    if (resources.tempDir) {
+      if (keep) console.log(`임시 데이터 폴더를 남겼어요: ${path.join(resources.tempDir, 'data')}`);
+      else await removeDir(resources.tempDir);
+    }
+  })();
+  return cleaning;
+}
+
+// ---- server API (node side) -----------------------------------------------------
+function apiClient(base) {
+  return async function api(pathname, { method = 'GET', body, allow = [] } = {}) {
+    const response = await fetch(`${base}/api/v1${pathname}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok && !allow.includes(response.status)) throw new Error(`${method} /api/v1${pathname} → ${response.status} ${data.error || ''}`);
+    return { status: response.status, ...data };
+  };
+}
+async function demoEvent(api) {
+  const project = (await api('/projects')).projects.find(p => p.name === DEMO_PROJECT);
+  if (!project) throw new Error(`데모 공연장 "${DEMO_PROJECT}"이 없어요.`);
+  const event = (await api(`/projects/${project.id}`)).project.events.find(e => e.name === DEMO_EVENT);
+  if (!event) throw new Error(`데모 공연 "${DEMO_EVENT}"이 없어요.`);
+  return event;
+}
+// The demo publication, published again (all seats, demo mode) if an earlier
+// group stopped it or changed the layout.
+async function livePublication(api) {
+  let event = await demoEvent(api);
+  if (!event.publication || event.publication.stale) {
+    event = (await api(`/events/${event.id}/publish`, { method: 'POST', body: { expectedRevision: event.revision, mode: 'demo', seatLabels: event.model.seats.map(s => s.label), rightsConfirmed: true, reviewer: 'UI 점검', allowedOrigins: [] } })).event;
+  }
+  const { publication } = await api(`/publications/${event.publication.slug}`);
+  return { event, slug: event.publication.slug, publication };
+}
+
+// What the widget should show for a seat, from the same code the widget runs.
+let widgetMath;
+async function expectedSeat(publication, label) {
+  widgetMath ??= await Promise.all([import('../src/model.js'), import('../src/widget-copy.js')]);
+  const [{ validateModel, getSeats, analyzeSightline }, { seatTitle, describeView }] = widgetMath;
+  const model = validateModel(publication.model), seat = getSeats(model).find(s => s.label === label);
+  if (!seat) throw new Error(`게시된 좌석에 ${label}이 없어요.`);
+  const result = analyzeSightline(model, seat, 'theatre', 1.2, model.activeTargetId);
+  return { label, title: seatTitle(seat), score: `${result.visible}%`, description: describeView(result) };
+}
+
+// ---- page snapshots (run inside the browser; must be self-contained) ----------
+function widgetSnapshot(frameSelector) {
+  const frame = frameSelector ? document.querySelector(frameSelector) : null;
+  const d = frameSelector ? frame?.contentDocument : document;
+  const widget = d?.querySelector('.widget');
+  if (!widget) return null;
+  const text = selector => d.querySelector(selector)?.textContent.trim() ?? null;
+  const state = {
+    title: text('#title'), panel: text('.view-panel h2'), panelText: text('.view-panel p'),
+    score: text('.score-value'), suffix: text('.score-suffix'), description: text('.result .description'),
+    dragHint: text('.drag-hint'), hint: text('.hint'), sceneHidden: d.querySelector('#scene').hidden,
+    tags: [...d.querySelectorAll('#view-content .tag')].map(t => t.textContent.trim()),
+    compare: [...d.querySelectorAll('.compare-row')].map(r => `${r.querySelector('h2').textContent.trim()} = ${r.querySelector('.compare-value').textContent.trim()}`),
+    actions: [...d.querySelectorAll('[data-action]')].map(b => b.dataset.action),
+    photoLoaded: !!d.querySelector('img.photo')?.complete && d.querySelector('img.photo').naturalWidth > 0,
+  };
+  if (frame) Object.assign(state, {
+    frameHeight: frame.style.height,
+    widgetHeight: Math.ceil(widget.getBoundingClientRect().height),
+    innerScroll: d.documentElement.scrollHeight - frame.clientHeight,
+    pressed: [...document.querySelectorAll('#seats .seat[aria-pressed="true"]')].map(b => b.dataset.label),
+    marks: [...document.querySelectorAll('#seats .seat[data-compare]')].map(b => `${b.dataset.label}=${b.dataset.compare}/${b.textContent}`),
+    selection: document.querySelector('#selection').textContent.trim(),
+  });
+  return state;
+}
+function operatorSnapshot() {
+  const text = selector => document.querySelector(selector)?.textContent.trim() ?? null;
+  const studio = document.querySelector('#studio'), dialog = document.querySelector('#dialog'), scroller = document.scrollingElement;
+  if (!studio) return null;
+  return {
+    message: document.querySelector('#message').hidden ? null : text('#message p'),
+    bare: studio.classList.contains('is-bare'),
+    step: document.querySelector('[data-step][aria-current="step"]')?.dataset.step ?? null,
+    studioStep: [...studio.classList].find(c => c.startsWith('step-')) ?? null,
+    crumb: text('#crumb'), status: text('#save-status'),
+    toast: document.querySelector('#toast').hidden ? null : text('#toast'),
+    panelTitle: text('#editor .panel-title'),
+    forms: [...document.querySelectorAll('#editor form')].map(f => f.id),
+    viewsHidden: document.querySelector('#views').hidden, photoViewHidden: document.querySelector('#photo-view').hidden,
+    obstacles: [...document.querySelectorAll('#editor [data-obstacle]')].map(b => b.textContent.trim()),
+    selectedObstacle: text('#editor [data-obstacle][aria-pressed="true"]'),
+    dialog: dialog.open ? text('#dialog .dialog-title') : null,
+    submit: text('#editor button[type="submit"]'),
+    overflow: { x: scroller.scrollWidth - innerWidth, y: scroller.scrollHeight - innerHeight },
+  };
+}
+// Distinct colours in a 3D canvas: a blank or failed render has one or two.
+function sceneColors(frameSelector, containerSelector) {
+  const d = frameSelector ? document.querySelector(frameSelector)?.contentDocument : document;
+  const canvas = d?.querySelector(`${containerSelector} canvas`);
+  if (!canvas || !canvas.width || !canvas.height) return '3D canvas 없음';
+  const copy = document.createElement('canvas'); copy.width = 48; copy.height = 48;
+  const context = copy.getContext('2d'); context.drawImage(canvas, 0, 0, 48, 48);
+  const data = context.getImageData(0, 0, 48, 48).data, colors = new Set();
+  for (let i = 0; i < data.length; i += 4) colors.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+  return colors.size >= 4 ? { colors: colors.size } : `3D 화면 색이 ${colors.size}개뿐 (그려지지 않음)`;
+}
+
+// Waits until every key of `expected` matches the snapshot. Values are
+// compared as JSON, or tested when a RegExp or a function.
+async function expectState(page, what, snapshot, expected, args = [], timeout = 15000) {
+  const start = Date.now();
+  for (;;) {
+    let state = null, diff = '';
+    try { state = await page.call(snapshot, ...args); } catch (error) { diff = error.message; }
+    if (state) {
+      for (const [key, want] of Object.entries(expected)) {
+        const got = state[key];
+        const ok = typeof want === 'function' ? want(got, state) : want instanceof RegExp ? want.test(String(got)) : JSON.stringify(got) === JSON.stringify(want);
+        if (!ok) { diff = `${key}: 기대 ${typeof want === 'function' ? want.label || '조건' : want instanceof RegExp ? want : JSON.stringify(want)}, 실제 ${JSON.stringify(got)}`; break; }
+      }
+      if (!diff) return state;
+    } else diff ||= '화면이 아직 없어요';
+    if (Date.now() - start > timeout) throw new Error(`${what} → ${diff}`);
+    await sleep(100);
+  }
+}
+const named = (label, fn) => Object.assign(fn, { label });
+// The embed script clamps the reported height to 200–1200 px.
+const heightSynced = named('위젯 높이와 같은 iframe 높이', (got, s) => got === `${Math.min(Math.max(s.widgetHeight, 200), 1200)}px` && s.innerScroll <= 1);
+const isNull = named('없음', got => got === null);
+const notNull = named('있음', got => typeof got === 'string' && got.length > 0);
+const has = item => named(`${item} 포함`, got => Array.isArray(got) && got.includes(item));
+const lacks = item => named(`${item} 없음`, got => Array.isArray(got) && !got.includes(item));
+const attr = value => String(value).replace(/["\\]/g, '\\$&');
+
+// ---- check groups ---------------------------------------------------------------
+const FRAME = '#embed iframe';
+
+async function widgetChecks(t) {
+  const { slug, publication } = await livePublication(t.api);
+  const page = await t.newPage();
+  await page.setViewport(1280, 720);
+  const labels = publication.model.seats.map(s => s.label);
+  let seatA, seatB;
+
+  await t.step('widget.before', '좌석 고르기 전: 예매 좌석도와 첫 안내', page, async () => {
+    await page.goto(`${t.base}/integration.html?publication=${slug}`);
+    await page.waitFor('예매 좌석도에 게시한 좌석이 모두 나와야 해요', count => document.querySelectorAll('#seats .seat').length === count || `좌석 ${document.querySelectorAll('#seats .seat').length}개 · ${document.querySelector('#status').textContent}`, [labels.length]);
+    const order = await page.call(() => [...document.querySelectorAll('#seats .seat')].map(b => b.dataset.label));
+    [seatA, seatB] = await Promise.all([expectedSeat(publication, order[0]), expectedSeat(publication, order.at(-1))]);
+    await expectState(page, '위젯 첫 안내', widgetSnapshot, { panel: '좌석을 골라 주세요', panelText: '선택한 좌석의 시야를 미리 보여드려요.', sceneHidden: true, frameHeight: heightSynced, pressed: [] }, [FRAME]);
+  });
+
+  await t.step('widget.seat', '좌석 고르기: 비율·안내 문장·iframe 높이·3D', page, async () => {
+    await page.click(`#seats .seat[data-label="${attr(seatA.label)}"]`, { what: `예매 좌석 ${seatA.label}` });
+    const state = await expectState(page, `${seatA.label} 시야`, widgetSnapshot, {
+      panel: isNull, title: seatA.title, score: seatA.score, suffix: '가 보여요', description: seatA.description,
+      dragHint: '드래그해서 둘러보기', sceneHidden: false, pressed: [seatA.label], selection: '선택한 좌석 1석',
+      actions: has('compare'), frameHeight: heightSynced,
+    }, [FRAME]);
+    if (state.frameHeight === '312px') throw new Error('iframe 높이가 첫 높이(312px) 그대로예요. resize 메시지가 반영되지 않았어요.');
+    await page.waitFor('위젯 3D 화면이 그려져야 해요', sceneColors, [FRAME, '#scene']);
+  });
+
+  await t.step('widget.compare', '다른 좌석과 비교: A 기억 → B 고르기, 예매 좌석도 A·B 표시', page, async () => {
+    await page.click('[data-action="compare"]', { frame: FRAME, what: '다른 좌석과 비교' });
+    await expectState(page, '비교 대기', widgetSnapshot, { hint: '좌석도에서 비교할 좌석을 눌러 주세요.', actions: has('end-compare'), marks: [`${seatA.label}=A/A`] }, [FRAME]);
+    await page.click(`#seats .seat[data-label="${attr(seatB.label)}"]`, { what: `예매 좌석 ${seatB.label}` });
+    await expectState(page, `${seatA.label}·${seatB.label} 비교`, widgetSnapshot, {
+      title: '시야 비교', compare: [`A · ${seatA.title} = ${seatA.score}`, `B · ${seatB.title} = ${seatB.score}`],
+      tags: [`A · ${seatA.title}`, `B · ${seatB.title}`], hint: '좌석도에서 다른 좌석을 누르면 B가 바뀌어요.',
+      marks: named(`${seatA.label}=A, ${seatB.label}=B`, got => JSON.stringify([...got].sort()) === JSON.stringify([`${seatA.label}=A/A`, `${seatB.label}=B/B`].sort())),
+      frameHeight: heightSynced,
+    }, [FRAME]);
+  });
+
+  await t.step('widget.end-compare', '비교 끝내기: B 좌석 하나만 남음', page, async () => {
+    await page.click('[data-action="end-compare"]', { frame: FRAME, what: '비교 끝내기' });
+    await expectState(page, '비교 끝낸 뒤', widgetSnapshot, { title: seatB.title, score: seatB.score, compare: [], marks: [], pressed: [seatB.label], actions: has('compare'), frameHeight: heightSynced }, [FRAME]);
+  });
+
+  await t.step('widget.missing-seat', '게시하지 않은 좌석: "이 좌석은 시야 정보가 없어요"', page, async () => {
+    // The example booking map draws only published seats, so send the
+    // message the embed script would send for any other seat.
+    await page.call((frame, slug) => document.querySelector(frame).contentWindow.postMessage({ namespace: 'sightcheck', version: 1, type: 'select-seat', publicationId: slug, seatLabel: 'UI-CHECK-NOT-PUBLISHED' }, location.origin), FRAME, slug);
+    await expectState(page, '없는 좌석 안내', widgetSnapshot, { panel: '이 좌석은 시야 정보가 없어요', panelText: /^공연 측에서 아직 준비하지 않은 좌석이에요\./, sceneHidden: true, score: isNull, frameHeight: heightSynced }, [FRAME]);
+    await page.click(`#seats .seat[data-label="${attr(seatA.label)}"]`, { what: `예매 좌석 ${seatA.label}` });
+    await expectState(page, '게시한 좌석으로 돌아오기', widgetSnapshot, { panel: isNull, title: seatA.title, score: seatA.score, frameHeight: heightSynced }, [FRAME]);
+  });
+
+  await t.step('widget.photo', '현장 사진 보기', page, async () => {
+    const evidence = publication.evidence.find(e => e.assetId && e.targetId === publication.model.activeTargetId);
+    if (!evidence) return { skip: '데모 게시에 관객 공개 현장 사진이 없어요 (npm run demo는 사진을 만들지 않아요)' };
+    const seat = await expectedSeat(publication, evidence.seatLabel);
+    await page.click(`#seats .seat[data-label="${attr(seat.label)}"]`, { what: `예매 좌석 ${seat.label}` });
+    await page.click('[data-action="photo"]', { frame: FRAME, what: '현장 사진 보기' });
+    await expectState(page, '현장 사진', widgetSnapshot, { photoLoaded: true, tags: ['현장 사진'], description: '이 좌석에서 직접 찍은 사진이에요.', frameHeight: heightSynced }, [FRAME]);
+    await page.click('[data-action="back-to-3d"]', { frame: FRAME, what: '3D 시야로 돌아가기' });
+    await expectState(page, '3D로 돌아오기', widgetSnapshot, { score: seat.score, photoLoaded: false }, [FRAME]);
+  });
+}
+
+async function noWebglChecks(t) {
+  const { slug, publication } = await livePublication(t.api);
+  const browser = await t.launch(['--disable-webgl', '--disable-3d-apis']);
+  const page = await t.newPage(browser);
+  await page.setViewport(1280, 720);
+  const seat = await expectedSeat(publication, publication.model.seats[0].label);
+  await t.step('no-webgl.panel', 'WebGL을 끈 브라우저: 3D 대신 안내와 계산 결과', page, async () => {
+    // three.js reports the failed WebGL context with console.error; the widget handles it.
+    page.allowConsole(/^console\.error: THREE\.WebGLRenderer: /);
+    await page.goto(`${t.base}/viewer.html?publication=${slug}&seat=${encodeURIComponent(seat.label)}`);
+    await expectState(page, '3D를 볼 수 없다는 안내', widgetSnapshot, { panel: '이 브라우저에서는 3D를 볼 수 없어요', panelText: '아래 계산 결과는 그대로 볼 수 있어요.', title: seat.title, score: seat.score, sceneHidden: true });
+  });
+}
+
+async function operatorChecks(t, width, height) {
+  const name = `operator-${width}`;
+  const page = await t.newPage();
+  await page.setViewport(width, height);
+  const noScroll = named('페이지 스크롤 없음', got => got.x <= 0 && got.y <= 0);
+  const scroll = width === 1280 ? { overflow: noScroll } : {};
+  const saved = { message: isNull, status: '모든 변경 저장됨' };
+  const event = () => demoEvent(t.api);
+  let stageWidth, obstacleCount, published;
+
+  await t.step(`${name}.load`, '로컬 모드로 열림, 데모 공연과 3D', page, async () => {
+    const auth = await fetch(`${t.base}/api/v1/auth`).then(r => r.json());
+    if (auth.mode !== 'local' || !auth.authenticated) throw new Error(`로컬 모드가 아니에요: ${JSON.stringify(auth)}`);
+    await page.goto(`${t.base}/operator.html`);
+    await expectState(page, '운영 스튜디오 첫 화면', operatorSnapshot, { ...saved, bare: false, step: 'space', crumb: named(`${DEMO_PROJECT} / ${DEMO_EVENT}`, got => got?.includes(DEMO_PROJECT) && got.includes(DEMO_EVENT)), forms: has('space-form') });
+    await page.waitFor('운영 3D 화면이 그려져야 해요', sceneColors, [null, '#scene']);
+  });
+
+  const steps = [
+    ['space', '01 공간', { forms: has('space-form'), viewsHidden: false }],
+    ['layout', '02 배치', { forms: named('설치물 또는 관람대상 편집', got => got.includes('obstacle-form') || got.includes('target-form')), viewsHidden: false }],
+    ['review', '03 대조', { photoViewHidden: false, viewsHidden: false }],
+    ['publish', '04 게시', { viewsHidden: true, panelTitle: /^게시/ }],
+  ];
+  for (const [id, label, expected] of steps) {
+    await t.step(`${name}.step-${id}`, `${label} 열기${width === 1280 ? ' (페이지 스크롤 없음)' : ''}`, page, async () => {
+      await page.click(`[data-step="${id}"]`, { what: `${label} 단계` });
+      await expectState(page, `${label} 화면`, operatorSnapshot, { message: isNull, step: id, studioStep: `step-${id}`, ...expected, ...scroll });
+    });
+  }
+
+  await t.step(`${name}.stepper`, '무대 폭 ▲ 버튼: 0.1 올라가고 저장 안 된 변경 표시', page, async () => {
+    await page.click('[data-step="space"]', { what: '01 공간 단계' });
+    await expectState(page, '01 공간 화면', operatorSnapshot, { ...saved, forms: has('space-form') });
+    const before = Number(await page.call(() => document.querySelector('#stage-size-0').value));
+    await page.click('button[data-nudge-for="stage-size-0"][data-delta="0.1"]', { what: '무대 폭 0.1 올리기' });
+    stageWidth = Number((before + 0.1).toFixed(6));
+    await page.waitFor(`무대 폭이 ${before} → ${stageWidth}이 돼야 해요`, want => Number(document.querySelector('#stage-size-0').value) === want || `지금 값 ${document.querySelector('#stage-size-0').value}`, [stageWidth]);
+    await expectState(page, '저장 안 된 변경 표시', operatorSnapshot, { message: isNull, status: '저장하지 않은 변경이 있어요' });
+  });
+
+  await t.step(`${name}.save`, '저장: 서버에 새 무대 폭이 저장됨', page, async () => {
+    await page.click('#space-form button[type="submit"]', { what: '저장 버튼' });
+    await expectState(page, '저장 끝', operatorSnapshot, { ...saved, toast: '공간 정보를 저장했어요.' });
+    const stored = (await event()).model.stageWidth;
+    if (stored !== stageWidth) throw new Error(`서버의 무대 폭이 ${stored}예요 (기대 ${stageWidth}).`);
+  });
+
+  await t.step(`${name}.obstacle-add`, '설치물 추가 후 저장', page, async () => {
+    await page.click('[data-step="layout"]', { what: '02 배치 단계' });
+    if ((await page.call(() => document.querySelector('[data-tab="layout:obstacles"]')?.getAttribute('aria-selected'))) !== 'true') await page.click('[data-tab="layout:obstacles"]', { what: '설치물 탭' });
+    obstacleCount = (await event()).model.obstacles.length;
+    await expectState(page, '설치물 목록', operatorSnapshot, { ...saved, obstacles: named(`${obstacleCount}개`, got => got.length === obstacleCount) });
+    await page.click('[data-action="add-obstacle"]', { what: '+ 설치물 추가' });
+    await expectState(page, '새 설치물', operatorSnapshot, { message: isNull, obstacles: named(`${obstacleCount + 1}개`, got => got.length === obstacleCount + 1), selectedObstacle: '새 설치물', status: '저장하지 않은 변경이 있어요' });
+    await page.click('#obstacle-form button[type="submit"]', { what: '저장 버튼' });
+    await expectState(page, '설치물 저장 끝', operatorSnapshot, { ...saved, toast: '설치물을 저장했어요.' });
+    const stored = (await event()).model.obstacles;
+    if (stored.length !== obstacleCount + 1 || !stored.some(o => o.name === '새 설치물')) throw new Error(`서버의 설치물: ${stored.map(o => o.name).join(', ')}`);
+  });
+
+  await t.step(`${name}.obstacle-delete`, '설치물 삭제: 확인 창에서 취소하면 그대로, 삭제하면 지워짐', page, async () => {
+    await page.click('[data-action="delete-obstacle"]', { what: '삭제 버튼' });
+    await expectState(page, '삭제 확인 창', operatorSnapshot, { dialog: '‘새 설치물’을 지울까요?' });
+    await page.click('#dialog [data-action="close-dialog"]', { what: '확인 창의 취소' });
+    await expectState(page, '취소한 뒤', operatorSnapshot, { ...saved, dialog: isNull, obstacles: named(`${obstacleCount + 1}개`, got => got.length === obstacleCount + 1), selectedObstacle: '새 설치물' });
+    if ((await event()).model.obstacles.length !== obstacleCount + 1) throw new Error('취소했는데 서버에서 설치물이 지워졌어요.');
+    await page.click('[data-action="delete-obstacle"]', { what: '삭제 버튼' });
+    await expectState(page, '삭제 확인 창', operatorSnapshot, { dialog: '‘새 설치물’을 지울까요?' });
+    await page.click('#dialog [data-action="confirm-delete-obstacle"]', { what: '확인 창의 삭제' });
+    await expectState(page, '삭제한 뒤', operatorSnapshot, { ...saved, dialog: isNull, toast: '지우고 저장했어요.', obstacles: named(`${obstacleCount}개, 새 설치물 없음`, got => got.length === obstacleCount && !got.includes('새 설치물')) });
+    const stored = (await event()).model.obstacles;
+    if (stored.length !== obstacleCount || stored.some(o => o.name === '새 설치물')) throw new Error(`서버의 설치물: ${stored.map(o => o.name).join(', ')}`);
+  });
+
+  await t.step(`${name}.publish`, '검수 전 시연으로 2개 좌석 게시', page, async () => {
+    await page.click('[data-step="publish"]', { what: '04 게시 단계' });
+    await expectState(page, '04 게시 화면', operatorSnapshot, { message: isNull, step: 'publish', panelTitle: /^게시/ });
+    if ((await page.call(operatorSnapshot)).panelTitle === '게시했어요') await page.click('[data-action="republish"]', { what: '좌석 바꿔서 다시 게시하기' });
+    await page.click('[data-action="scope-clear"]', { what: '선택 해제' });
+    const labels = await page.call(() => [...document.querySelectorAll('#seat-map .seat[data-seat-mode="publish"]')].slice(0, 2).map(b => b.dataset.seat));
+    for (const label of labels) await page.click(`#seat-map .seat[data-seat="${attr(label)}"]`, { what: `좌석 ${label}` });
+    await expectState(page, '좌석 2개 고름', operatorSnapshot, { message: isNull, submit: '2개 좌석 게시하기' });
+    await page.click('label[for="publication-mode-demo"]', { what: '검수 전 시연으로 공개' });
+    await page.fill('#publication-reviewer', 'UI 점검');
+    await page.click('label[for="publication-rights"]', { what: '게시 권한 확인' });
+    const form = await page.call(() => ({ mode: document.querySelector('#publication-mode-demo').checked, rights: document.querySelector('#publication-rights').checked, reviewer: document.querySelector('#publication-reviewer').value }));
+    if (!form.mode || !form.rights || form.reviewer !== 'UI 점검') throw new Error(`게시 입력이 채워지지 않았어요: ${JSON.stringify(form)}`);
+    await page.click('#publish-form button[type="submit"]', { what: '2개 좌석 게시하기' });
+    await expectState(page, '게시 끝', operatorSnapshot, { message: isNull, panelTitle: '게시했어요', status: '게시 중 · 2개 좌석', toast: '검수 전 시연으로 게시했어요.' });
+    const links = await page.call(() => ({ viewer: document.querySelector('#viewer-url').value, integration: document.querySelector('a.link[href*="/integration.html"]')?.href }));
+    if (!/\/viewer\.html\?publication=[a-f0-9-]+$/.test(links.viewer) || !links.integration) throw new Error(`게시 링크가 이상해요: ${JSON.stringify(links)}`);
+    published = { labels, ...links, slug: new URL(links.viewer).searchParams.get('publication') };
+  });
+
+  const viewer = await t.newPage();
+  await viewer.setViewport(width, height);
+  await t.step(`${name}.widget-link`, '게시 링크로 관객 위젯과 예매 화면 예시가 열림', viewer, async () => {
+    const { publication } = await t.api(`/publications/${published.slug}`);
+    const names = publication.model.seats.map(s => s.label);
+    if (JSON.stringify(names) !== JSON.stringify(published.labels)) throw new Error(`게시된 좌석이 ${names.join(', ')}예요 (기대 ${published.labels.join(', ')}).`);
+    const seat = await expectedSeat(publication, published.labels[0]);
+    await viewer.goto(published.viewer);
+    await expectState(viewer, '관객용 링크', widgetSnapshot, { panel: '좌석을 골라 주세요' });
+    await viewer.goto(`${published.viewer}&seat=${encodeURIComponent(seat.label)}`);
+    await expectState(viewer, `관객용 링크 · ${seat.label}`, widgetSnapshot, { title: seat.title, score: seat.score });
+    await viewer.goto(published.integration);
+    await viewer.waitFor('예매 화면 예시에 게시한 2개 좌석이 나와야 해요', want => JSON.stringify([...document.querySelectorAll('#seats .seat')].map(b => b.dataset.label)) === want || document.querySelector('#status').textContent, [JSON.stringify(published.labels)]);
+    await expectState(viewer, '예매 화면 예시의 위젯', widgetSnapshot, { panel: '좌석을 골라 주세요', frameHeight: heightSynced }, [FRAME]);
+  });
+}
+
+async function errorChecks(t) {
+  const page = await t.newPage();
+  await page.setViewport(1280, 720);
+  const stoppedPanel = { panel: '지금은 시야를 볼 수 없어요', actions: has('retry'), score: isNull };
+
+  await t.step('errors.no-slug', '주소에 게시 ID가 없을 때', page, async () => {
+    await page.goto(`${t.base}/viewer.html`);
+    await expectState(page, '주소 안내', widgetSnapshot, { ...stoppedPanel, panelText: '공연 측에서 받은 시야 안내 주소로 열어 주세요.' });
+  });
+
+  await t.step('errors.unknown-slug', '없는 게시 ID일 때', page, async () => {
+    const slug = '00000000-0000-4000-8000-000000000000';
+    page.allowRequest(new RegExp(`/api/v1/publications/${slug}$`), 404);
+    await page.goto(`${t.base}/viewer.html?publication=${slug}`);
+    await expectState(page, '멈춤 안내', widgetSnapshot, { ...stoppedPanel, panelText: /^공연 측에서 시야 안내를 잠시 멈췄어요\./ });
+  });
+
+  await t.step('errors.stopped', '게시를 멈춘 공연일 때', page, async () => {
+    const { event, slug } = await livePublication(t.api);
+    await t.api(`/events/${event.id}/unpublish`, { method: 'POST', body: { expectedRevision: event.revision } });
+    const { status } = await t.api(`/publications/${slug}`, { allow: [410] });
+    if (status !== 410) throw new Error(`게시 중지 뒤 공개 API가 ${status}를 돌려줬어요 (기대 410).`);
+    page.allowRequest(new RegExp(`/api/v1/publications/${slug}$`), 410);
+    await page.goto(`${t.base}/viewer.html?publication=${slug}`);
+    await expectState(page, '멈춤 안내', widgetSnapshot, { ...stoppedPanel, panelText: /^공연 측에서 시야 안내를 잠시 멈췄어요\./ });
+  });
+}
+
+const RUNNERS = {
+  widget: widgetChecks, 'no-webgl': noWebglChecks, errors: errorChecks,
+  'operator-1280': t => operatorChecks(t, 1280, 720), 'operator-1440': t => operatorChecks(t, 1440, 900),
+};
+
+// ---- runner -------------------------------------------------------------------------
+function staleBuildNote() {
+  const built = statSync(path.join(ROOT, 'dist/server/api.mjs')).mtimeMs;
+  const sources = ['src', 'server'].flatMap(dir => readdirSync(path.join(ROOT, dir)).map(file => path.join(ROOT, dir, file)));
+  sources.push(...['operator.html', 'viewer.html', 'integration.html', 'public/sightcheck-embed.js'].map(file => path.join(ROOT, file)));
+  const newer = sources.filter(file => { try { return statSync(file).mtimeMs > built; } catch { return false; } });
+  return newer.length ? `참고: 빌드 뒤에 바뀐 파일이 있어요 (${newer.map(f => path.relative(ROOT, f)).slice(0, 3).join(', ')}${newer.length > 3 ? ' 등' : ''}). 바뀐 코드를 점검하려면 npm run build를 먼저 실행하세요.` : '';
+}
+
+async function main() {
+  const [major] = process.versions.node.split('.').map(Number);
+  if (major < 22 || typeof WebSocket !== 'function') throw new SetupError(`Node 22 이상이 필요해요 (지금 ${process.version}). 내장 WebSocket으로 브라우저를 다뤄요.`);
+  const options = parseArgs(process.argv.slice(2));
+  for (const file of ['dist/operator.html', 'dist/viewer.html', 'dist/integration.html', 'dist/server/api.mjs', 'dist/server/demo.mjs']) {
+    if (!existsSync(path.join(ROOT, file))) throw new SetupError(`빌드 결과(${file})가 없어요. 먼저 npm run build를 실행하세요.`);
+  }
+  let executable;
+  try { executable = findBrowser(); } catch (error) { throw error instanceof BrowserNotFoundError ? new SetupError(error.message, EXIT.noBrowser) : error; }
+
+  resources.tempDir = await mkdtemp(path.join(os.tmpdir(), 'sightcheck-ui-'));
+  const dataDir = path.join(resources.tempDir, 'data');
+  await mkdir(dataDir);
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const env = childEnv(dataDir, port);
+  console.log('시야체크 UI 점검');
+  console.log(`  브라우저: ${executable}`);
+  console.log(`  서버: ${base} · 임시 데이터: ${dataDir}`);
+  const note = staleBuildNote();
+  if (note) console.log(`  ${note}`);
+  await runNode('dist/server/demo.mjs', env);
+  await startServer(env, base);
+  const api = apiClient(base);
+  // Guard: the server must be reading the fresh demo store, not real data.
+  const { projects } = await api('/projects');
+  if (projects.length !== 1 || projects[0].name !== DEMO_PROJECT) throw new SetupError(`서버가 임시 데모 데이터가 아닌 자료를 읽고 있어요: ${projects.map(p => p.name).join(', ')}`);
+  if (options.shots) await mkdir(options.shots, { recursive: true });
+
+  let mainBrowser = null, shotNumber = 0;
+  const counts = { PASS: 0, FAIL: 0, SKIP: 0 };
+  const report = (status, name, title, details = [], seconds) => {
+    counts[status]++;
+    console.log(`${status}  ${name.padEnd(28)} ${title}${seconds === undefined ? '' : `  (${seconds.toFixed(1)}s)`}`);
+    for (const line of details) console.log(`        - ${String(line).replace(/\n/g, '\n          ')}`);
+  };
+  const launch = async (extraArgs = []) => {
+    const profile = path.join(resources.tempDir, `chrome-profile-${resources.profiles.length + 1}`);
+    resources.profiles.push(profile);
+    const browser = await launchBrowser(executable, { profileDir: profile, headed: options.headed, extraArgs });
+    resources.browsers.push(browser);
+    return browser;
+  };
+
+  for (const group of options.groups) {
+    if (interrupted) break;
+    const title = GROUPS.find(([name]) => name === group)[1];
+    console.log(`\n[${group}] ${title}`);
+    const pages = [];
+    let groupFailed = false;
+    const t = {
+      base, api, launch,
+      async newPage(browser) {
+        mainBrowser ??= await launch();
+        const page = await (browser || mainBrowser).newPage({ origin: base });
+        pages.push(page);
+        return page;
+      },
+      async step(name, stepTitle, page, run) {
+        if (interrupted) return;
+        if (groupFailed) { report('SKIP', name, stepTitle, ['앞 단계가 실패해서 건너뜀']); return; }
+        page.takeProblems();
+        const start = Date.now();
+        let outcome, error;
+        try { outcome = await run(); } catch (caught) { error = caught; }
+        if (interrupted) return;
+        // Late console errors and requests still belong to this step.
+        await sleep(300);
+        const collected = pages.map(p => p.takeProblems());
+        const problems = collected.flatMap(c => c.problems), notes = collected.flatMap(c => c.notes);
+        if (options.shots && !outcome?.skip) {
+          // Move the pointer off the page so hover tooltips stay out of the picture.
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }).catch(() => {});
+          await page.screenshot(path.join(options.shots, `${String(++shotNumber).padStart(2, '0')}-${name}.png`)).catch(() => {});
+        }
+        const seconds = (Date.now() - start) / 1000;
+        if (error || problems.length) {
+          groupFailed = true;
+          report('FAIL', name, stepTitle, [...(error ? [error.message] : []), ...problems.map(p => `브라우저: ${p}`), ...notes], seconds);
+        } else if (outcome?.skip) report('SKIP', name, stepTitle, [outcome.skip, ...notes]);
+        else report('PASS', name, stepTitle, notes, seconds);
+      },
+    };
+    try { await RUNNERS[group](t); }
+    catch (error) { if (!interrupted) report('FAIL', `${group}.setup`, '점검 준비', [error.message]); }
+    finally { for (const page of pages) await page.close(); }
+  }
+
+  console.log(`\n결과: 통과 ${counts.PASS} · 실패 ${counts.FAIL} · 건너뜀 ${counts.SKIP}`);
+  return counts.FAIL ? EXIT.failed : 0;
+}
+
+const keepTemp = process.argv.includes('--keep');
+const onSignal = () => {
+  if (interrupted) return;
+  interrupted = true;
+  console.log('\n중단했어요. 브라우저와 서버를 닫고 임시 폴더를 지우는 중…');
+  cleanup(keepTemp).finally(() => process.exit(EXIT.interrupted));
+};
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, onSignal);
+
+let code;
+try { code = await main(); }
+catch (error) {
+  if (!interrupted) console.error(`\n점검을 시작하지 못했어요: ${error.message}`);
+  code = error instanceof SetupError ? error.code : EXIT.setup;
+}
+if (!interrupted) {
+  await cleanup(keepTemp);
+  // Let stdout drain before exiting; force the exit only if a handle lingers.
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), 3000).unref();
+}
