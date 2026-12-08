@@ -441,7 +441,9 @@ function publishedPanel(publication) {
   const viewerUrl = publicUrl(publication.viewerUrl, `/viewer.html?${query}`);
   const embedUrl = publicUrl(publication.embedUrl, `/viewer.html?${query}`);
   const integrationUrl = new URL(`/integration.html?${query}`, location.origin).href;
-  const iframe = `<iframe src="${embedUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" title="좌석 시야 미리보기" width="460" height="560" style="border:0" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+  // 567 px is the widget's tallest state (two seats compared); a plain
+  // iframe does not resize itself, so a lower height scrolls inside.
+  const iframe = `<iframe src="${embedUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" title="좌석 시야 미리보기" width="460" height="567" style="border:0" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
   const stats = state.stats.get(state.event.id) || state.event.stats || {};
   return `<div class="panel"><div class="panel-body"><h2 class="panel-title">게시했어요</h2>
     <p class="muted small">${escape(shortDate(publication.publishedAt))} 게시 · ${publication.mode === 'demo' ? '검수 전 시연' : '사진 확인 마친 좌석'}</p>
