@@ -19,8 +19,6 @@ async function body(req,limit=3*1024*1024) {
   try {const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!input || Array.isArray(input) || typeof input!=='object') throw new Error();return input;} catch {throw new ServiceError('JSON을 읽지 못했습니다.',400);}
 }
 function convert(input) {
-  // convertPlan reads seat fields directly, so a null seat would surface as a TypeError.
-  if(Array.isArray(input.seats)) input.seats.forEach((seat,i)=>{if(!seat || typeof seat!=='object') throw new InputError(`seats[${i}]: 좌석 정보가 필요합니다.`,`seats[${i}]`);});
   try {return convertPlan(input);} catch(error) {throw modelError(error);}
 }
 function sightline(input) {try {return calculateSeat(input);} catch(error) {throw modelError(error);}}

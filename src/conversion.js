@@ -38,6 +38,7 @@ export function convertPlan(input) {
   if (!Array.isArray(input.seats) || input.seats.length < 1 || input.seats.length > 300)
     fail('현재 엔진은 1~300개 좌석을 처리합니다.', 'seats');
   const seats = input.seats.map((seat, i) => {
+    if (!seat || typeof seat !== 'object') fail(`seats[${i}]: 좌석 정보가 필요합니다.`, `seats[${i}]`);
     const p = point([seat.xPx, seat.yPx], image, `seats[${i}]`), location = world(p);
     if (location.z <= 0.75) fail('무대 뒤·무대 위 좌석이 있습니다. 객석 방향과 좌표를 확인하세요.', `seats[${i}]`);
     return {label: seat.label, ...location, floor: number(seat.floorM, 0, 15, `seats[${i}].floorM`),

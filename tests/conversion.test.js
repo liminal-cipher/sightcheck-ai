@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
-import { convertPlan, calculateSeat } from '../src/conversion.js';
+import { convertPlan, calculateSeat, InputError } from '../src/conversion.js';
 import { DEFAULT_MODEL, getSeats, analyzeSightline, validateModel } from '../src/model.js';
 import { handleApi } from '../server/api.mjs';
 const sample = JSON.parse(await readFile(new URL('../public/engine-demo.json',import.meta.url),'utf8'));
@@ -31,6 +31,7 @@ test('photo-only, missing heights, duplicate labels and unreviewed data are reje
   const missing=structuredClone(sample);delete missing.seats[0].floorM; assert.throws(() => convertPlan(missing),/floorM/);
   const duplicate=structuredClone(sample);duplicate.seats[1].label=duplicate.seats[0].label;assert.throws(() => convertPlan(duplicate),/중복/);
   const backwards=structuredClone(sample);backwards.calibration.audienceSide=-1;assert.throws(() => convertPlan(backwards),/방향/);
+  assert.throws(() => convertPlan({...sample,seats:[null]}),error => error instanceof InputError && error.field==='seats[0]' && error.message==='seats[0]: 좌석 정보가 필요합니다.');
 });
 test('arbitrary small layouts work; operator-supplied verified status is not trusted', () => {
   const result=convertPlan({...sample,seats:sample.seats.slice(0,3),obstacles:[]});
