@@ -1,4 +1,4 @@
-# ACC seat-map experiment: commands and tools
+# Seat-map experiment: commands and tools
 
 > Commands and tool behavior for the seat-map reading experiment.
 >
@@ -19,8 +19,13 @@ Results, reasons and limits are in
   cells take zone and row from the plan's tinted OP and row marks; that rule
   was built while looking at those 40 cells, so their agreement is a
   development-set result, not a held-out one.
-- Not measured: CV detection recall, position error, and any venue other than
-  ACC theatres 1-3.
+- NTOK Dalorum vector PDFs (second venue, floors 1 and 2): seat labels are
+  glyph outlines, not text. `extract_vector_seats.py` finds 350 and 162 seat
+  shapes and sorts their 1,309 glyphs into 42 shape classes; a person names
+  each class once and `apply_glyph_names.py` composes every label. No person
+  has named the classes yet, so no identity on this venue is evaluated.
+- Not measured: CV detection recall, position error, any identity outside ACC
+  theatres 1-3, and the NTOK image plans (Haeorum, Haneul).
 
 ## Run locally
 
@@ -57,8 +62,9 @@ product dependency files were changed.
 Private input files and cached audit results are intentionally absent from Git.
 Local inputs are grouped by venue: `input/<venue>/<hall>/<file>`, where `acc`
 holds ACC theatres 1-3 (`theatre-1`, `theatre-2`, `theatre-3`, the folders the
-scripts read) and `ntok` holds National Theater of Korea plans that no script
-reads yet. The independent PDF/image commands below work with locally supplied inputs;
+scripts read) and `ntok` holds National Theater of Korea plans: the two
+`dalorum` vector PDFs are read by `extract_vector_seats.py`; no script reads the
+`haeorum` and `haneul` image PDFs yet. The independent PDF/image commands below work with locally supplied inputs;
 the comparison runner additionally requires the saved `output/acc-audit`
 summary and per-PDF `seats.json` files. `audit_acc.py` and `write_acc_review.py`
 preserve the earlier audit workflow, not the improved algorithm. If recreating
@@ -248,6 +254,110 @@ Each seat text box is filled with its assigned block's color and each block
 region is outlined in the same color; unmatched seats get a thick red outline.
 A reviewer checks that no box contains a seat of another color. This covers
 block assignment only, not seat text reading or physical seat positions.
+
+## Vector plans with glyph-outline labels (NTOK Dalorum)
+
+The NTOK Dalorum PDFs are AutoCAD exports. Each seat is a chair drawn with
+separate stroked lines and curves, and its label (row letter + number, such as
+`C12`) is drawn as filled glyph outlines, not text. Only the 20 box seat
+numbers on floor 2 are real text. Local OCR on rendered labels gave
+high-confidence wrong answers in the survey, so this route reads no characters:
+a person names each glyph shape once, and every label is composed from those
+names.
+
+Step 1 extracts seats and glyph classes from one or more plans. Glyphs of all
+plans given in one run are clustered together, so one naming covers the venue:
+
+```powershell
+& $seatmapPython experiments/seatmap-pdf/extract_vector_seats.py experiments/seatmap-pdf/input/ntok/dalorum/dalorum-1f-350.pdf experiments/seatmap-pdf/input/ntok/dalorum/dalorum-2f-142.pdf --output-dir experiments/seatmap-pdf/output/ntok-vector/dalorum
+```
+
+- Seats: stroked paths whose endpoints touch (0.5 pt) are joined into
+  components. Closed components are grouped by their sorted segment lengths
+  (rotation invariant, 1 pt tolerance). A group with at least five copies, at
+  least half of which enclose a glyph or text label, is a seat shape; all its
+  copies become seats, including any without a label. The seat center is the
+  outline's area centroid. `facing_deg` points away from the cushion's longest
+  curve, its rear edge in these chair blocks (counter-clockwise from page
+  right, page up = 90).
+- Labels: a filled glyph or text span belongs to the smallest seat outline
+  that contains its center. Glyphs are read left to right; the order is
+  marked ambiguous (`not_one_line`, `horizontal_overlap`) when glyphs do not
+  share a line or overlap by more than 30% of the narrower one. Glyphs outside
+  every seat form free label groups, and text-numbered seats are grouped by
+  proximity into `T1`, `T2`, ... (left to right).
+- Glyph classes: each glyph is rasterized with its box scaled to fill 30 of 32
+  px on the longer side (even-odd fill, 4x supersampled). The distance between
+  two glyphs is 1 − soft IoU of the rasters, and 1 when their width/height
+  ratios differ by more than a factor of 1.16 (0.15 in log). Complete-linkage clustering joins glyphs only while
+  every pair in a class stays within `--threshold` (default 0.10), so a class
+  never grows by chaining. Rotation is not normalized: 6/9 and M/W must stay
+  apart. Splitting one character into several classes only costs extra names;
+  merging two characters would make every member wrong, so the default
+  favors splitting.
+- No repeated seat shape enclosing labels: the script prints a JSON error and
+  exits with code 2 before writing anything. The Haeorum and Haneul image PDFs
+  and the seven ACC theatre-1 PDFs all stop here.
+
+Outputs in the output folder:
+
+| File | Content |
+| --- | --- |
+| `<plan>.vector-seats.json`, `.csv` | Seats with center, outline, facing, label source, glyph class sequence, order issue, text and text group; free label groups and free text |
+| `<plan>.overlay.png` | Seat outlines (green; orange text-numbered; red unlabeled), label boxes (blue; magenta ambiguous order), free label groups (purple), text groups (orange) |
+| `glyph-sheet.png` | One row per class: id, count, eight spread-out members and two members in context with the glyph boxed |
+| `glyph-members.png` | Every member of every class, to confirm that no class mixes two characters |
+| `glyph-classes.json` | Class sizes, the largest distance inside each class and the nearest member of another class (1 means no other class within the aspect gate) |
+| `glyph-names.csv` | Template: `class_id`, `count`, `distinct_shapes`, `plans`, `example`, the two distances, and empty `name`, `suggested`, `agent_guess_unverified` |
+| `zone-names.csv` | Template for text-numbered groups (`T1`, `T2`) with an empty `name` |
+
+Re-running never overwrites an existing `glyph-names.csv` or
+`zone-names.csv`. `suggested` stays empty: no reference font for this CAD font
+is available locally, and a common font would suggest wrong names for its
+unusual glyphs (`I` is a solid bar). `agent_guess_unverified` is for a reading
+by an agent looking at the sheet. Step 2 reads neither column.
+
+**What the person does.** Open `glyph-sheet.png` and `glyph-members.png`,
+check that each class holds one character, and write it in `name` (blank or
+`?` when unsure; a class that mixes characters is left unnamed and reported,
+then re-extracted with a lower `--threshold`). Name the two box groups in
+`zone-names.csv` from the overlay. Name the classes before opening any
+agent reading, so the names stay independent.
+
+Step 2 composes labels and runs the structure check:
+
+```powershell
+& $seatmapPython experiments/seatmap-pdf/apply_glyph_names.py experiments/seatmap-pdf/output/ntok-vector/dalorum --expect dalorum-1f-350:total=350 --expect dalorum-2f-142:main=142
+```
+
+- A seat abstains with a reason code instead of guessing: `no_label`,
+  `mixed_label_sources`, `order_ambiguous`, `unnamed_class`,
+  `label_pattern_mismatch` (glyph labels must be row letters + a number without
+  a leading zero; text labels a bare number) or `zone_unnamed`.
+- Glyph labels print row and number but no zone; numbers run on across the
+  blocks of a row. Their zone is recorded as `main`, the placeholder
+  `check_seatmap.py` uses for lettered rows. Text-numbered seats take their
+  group's zone name and no row.
+- The structure check is `check_seatmap.check`, unchanged. It assumes straight
+  rows, so each seat gets coordinates in which its row is straight: main seats
+  use polar coordinates around the least-squares point that all seats face
+  (arc length along, distance across); a text group uses its own principal
+  axis (vertical for zones named `BOX*`, as `check_seatmap.py` expects).
+  Abstained seats count as unread.
+- The file-name numbers are nominal counts: 350 for floor 1, and 142 for the
+  lettered seats of floor 2 (the 20 box seats are not in it), hence `main=142`.
+- `--inject N` plants N single-seat errors with `check_seatmap.measure`.
+  `--misname` renames each named class, one at a time, to every other letter
+  (or digit) and counts the renamings that add a severe flag, an abstention or
+  a count mismatch: the error a person naming classes could make.
+- Outputs: `<plan>.labels.json` and `.csv` (label or abstention, zone, row,
+  number and flags per seat; rows; summary) and `<plan>.labels.overlay.png`,
+  which writes each composed label under the printed one (blue; red when
+  flagged) or the abstention code in red. Comparing the two on every seat is
+  the full visual check; it is done while seeing the output, so a fair
+  accuracy figure still needs a separate blind sample.
+- `--names`, `--zones` and `--name` select other names files and the output
+  infix, e.g. for an exercise run with an agent's unverified reading.
 
 ## JPEG reading comparison
 
@@ -531,7 +641,7 @@ inventory of a defined region; this tool does not estimate it from printed total
 The original recorded run passed 24 synthetic/contract/evaluation tests.
 On 2026-10-26, all 33 local tests passed, including the nine additional
 review-context tests. On 2026-11-20, all 69 Python tests passed; on
-2026-12-08, all 104. Actual
+2026-12-08, all 104, and all 129 after adding the vector-plan scripts. Actual
 seven-plan comparison checks
 that all previous IDs and text centers survive. Image overlays were inspected
 for unresolved glyphs, BOX/floor separation and blue-region handling; this is
