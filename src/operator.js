@@ -483,7 +483,9 @@ function seatMapView() {
   }
   const marked = mode === 'floor' ? selection('floor') : mode === 'publish' ? selection('publish') : mode === 'published' ? new Set(livePublication().seatLabels || []) : new Set();
   const withStatus = ['review', 'publish', 'published'].includes(mode);
-  const showCurrent = mode === 'review' || mode === 'preview';
+  // The 공간 overview shows the whole venue, so no seat is marked as the
+  // current one until the operator picks a seat (which leaves the overview).
+  const showCurrent = mode === 'review' || (mode === 'preview' && !(step === 'space' && state.view.mode === 'overview'));
   const list = seatRows();
   const starts = list.map((row, i) => i > 0 && row[0].section !== list[i - 1][0].section);
   // Floor picks covering whole rows are boxed per row instead of per seat;
@@ -987,7 +989,12 @@ async function handleClick(event) {
       if (state.tab[group] !== id) { captureForms(); state.tab[group] = id; renderEditor({ capture: false }); }
       return;
     }
-    if (el.dataset.view) { state.view.mode = el.dataset.view; renderViews(); return; }
+    if (el.dataset.view) {
+      state.view.mode = el.dataset.view;
+      // In 01 공간 the map marks the current seat only outside the overview.
+      if (state.step === 'space') { $('#seat-map').innerHTML = seatMapView(); applyBusy(); }
+      renderViews(); return;
+    }
     if (el.dataset.eventId) { if (el.dataset.eventId !== state.event?.id) await loadProject(state.project.id, el.dataset.eventId); else { state.menu = null; renderMenu(); } return; }
     // The venue being edited keeps its current show; the menu just lists its shows.
     if (el.dataset.projectId) { if (el.dataset.projectId === state.project?.id) { state.menu = 'events'; renderMenu(); } else await loadProject(el.dataset.projectId); return; }
