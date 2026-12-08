@@ -1,4 +1,4 @@
-import {mkdir,readFile,writeFile,rename,rm,stat} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rename,rm,stat,open} from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {DEFAULT_MODEL,toVenueModel,validateModel} from '../src/model.js';
@@ -17,6 +17,11 @@ const text = (value,name,max=100) => {
 const now = () => new Date().toISOString();
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
 const LOCK_STALE_MS=10000,LOCK_WAIT_MS=15000;
+// Flush to disk before the file is renamed into place, so a crash cannot leave an empty state.json.
+async function writeDurable(file,data) {
+  const handle=await open(file,'w',0o600);
+  try {await handle.writeFile(data);await handle.sync();} finally {await handle.close();}
+}
 // Windows refuses to replace a file another process is reading at that moment; retry briefly.
 async function replace(from,to) {
   for(let attempt=0;;attempt++) {
@@ -69,13 +74,20 @@ export class Repository {
   async transact(action) {
     const job=this.queue.then(async()=> {
       await this.lock();
+      // Files the action writes (photos) are removed again if the state is not committed.
+      const created=[];let committed=false;
       try {
-        const state=await this.load();const result=await action(state);
+        const state=await this.load();const result=await action(state,created);
         const temporary=path.join(this.directory,`state-${randomUUID()}.tmp`);
-        await writeFile(temporary,JSON.stringify(state,null,2),{mode:0o600});
-        await replace(temporary,path.join(this.directory,'state.json'));
+        try {
+          await writeDurable(temporary,JSON.stringify(state,null,2));
+          await replace(temporary,path.join(this.directory,'state.json'));committed=true;
+        } finally {await rm(temporary,{force:true});}
         return structuredClone(result);
-      } finally {await rm(path.join(this.directory,'state.lock'),{force:true});}
+      } finally {
+        if(!committed) await Promise.all(created.map(file=>rm(file,{force:true})));
+        await rm(path.join(this.directory,'state.lock'),{force:true});
+      }
     });
     this.queue=job.catch(()=>{});return job;
   }
@@ -122,7 +134,7 @@ export class Repository {
     if(event.seatMapping.some(m=>!event.model.seats.some(x=>x.label===m.seatLabel))) fail('좌석 이름 변경 후 외부 좌석 대응표도 수정해야 합니다.');
     return this.touch(project,event);
   });}
-  addEvidence(id,input) {return this.transact(async s=> {
+  addEvidence(id,input) {return this.transact(async (s,created)=> {
     const {project,event}=this.event(s,id);checkRevision(event,input.expectedRevision);
     if(event.evidence.length>=100) fail('공연당 현장 사진 한도는 100개입니다.');
     if(!event.model.seats.some(x=>x.label===input.seatLabel)) fail('사진에 대응하는 좌석을 선택하세요.');
@@ -139,7 +151,7 @@ export class Repository {
     const targetId=input.targetId || event.model.activeTargetId;
     if(!event.model.targets.some(t=>t.id===targetId)) fail('사진의 관람 대상을 확인하세요.');
     const evidence={id:randomUUID(),assetId,seatLabel:input.seatLabel,targetId,modelHash:geometryHash(event.model),capturedAt:input.capturedAt,eyeHeightM:input.eyeHeightM,lens,note,sharePhoto:input.sharePhoto===true,createdAt:now()};
-    await writeFile(path.join(this.directory,'assets',`${assetId}.${extension}`),bytes,{mode:0o600});
+    const file=path.join(this.directory,'assets',`${assetId}.${extension}`);created.push(file);await writeDurable(file,bytes);
     s.assets.push({id:assetId,filename:`${assetId}.${extension}`,mime:`image/${match[1]}`});event.evidence.push(evidence);
     return {...this.touch(project,event),evidence};
   });}

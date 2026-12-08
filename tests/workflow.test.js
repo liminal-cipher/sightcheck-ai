@@ -6,6 +6,8 @@ import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
 import {spawn} from 'node:child_process';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import {Repository} from '../server/repository.mjs';
 import {calculateSeat} from '../src/conversion.js';
 import {createApiHandler} from '../server/api.mjs';
@@ -201,4 +203,13 @@ test('a lock left by a crashed process expires',async()=>{
   await writeFile(lock,'99999\n');const old=new Date(Date.now()-60000);await utimes(lock,old,old);
   await repository.createProject({name:'잠금 만료 후 저장'});
   assert.equal((await repository.listProjects()).projects.length,2);await assert.rejects(readFile(lock),{code:'ENOENT'});
+});
+test('a failed commit leaves no temp file and no orphan photo',async t=>{
+  const {dir,repository,event}=await fixture(),photo=await readFile(new URL('../public/engine-plan.png',import.meta.url));
+  t.mock.method(fs.promises,'rename',async()=>{throw Object.assign(new Error('simulated disk failure'),{code:'EIO'});});syncBuiltinESMExports();
+  try {
+    await assert.rejects(repository.addEvidence(event.id,{expectedRevision:1,seatLabel:'C3',photoDataUrl:`data:image/png;base64,${photo.toString('base64')}`,capturedAt:'2026-10-01',eyeHeightM:1.2,lens:'테스트',note:'저장 실패 검증용 합성 이미지'}),{code:'EIO'});
+  }finally{t.mock.restoreAll();syncBuiltinESMExports();}
+  assert.deepEqual((await readdir(dir)).sort(),['assets','state.json']);assert.deepEqual(await readdir(path.join(dir,'assets')),[]);
+  assert.equal((await repository.getProject(event.projectId)).project.events[0].evidence.length,0);
 });
