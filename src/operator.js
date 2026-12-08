@@ -162,7 +162,21 @@ function toast(message) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 4500);
 }
 function notify(message, tone = 'error', title = '') {
+  if ($('#dialog').open) { dialogAlert(message, tone, title); return; }
   state.message = { message, tone, title }; renderMessage();
+}
+// The page banner sits behind an open dialog's backdrop, so a dialog's own
+// errors are shown inside it, just above its buttons.
+function dialogAlert(message, tone, title = '') {
+  const dialog = $('#dialog');
+  let box = dialog.querySelector('.dialog-message');
+  if (!box) {
+    box = document.createElement('div'); box.setAttribute('role', 'alert');
+    const actions = dialog.querySelector('.dialog-actions');
+    if (actions) actions.before(box); else dialog.append(box);
+  }
+  box.className = `message dialog-message ${tone}`;
+  box.innerHTML = `<p>${title ? `<strong>${escape(title)}</strong>` : ''}${escape(message)}</p>`;
 }
 function renderMessage() {
   const banner = $('#message');
@@ -706,6 +720,7 @@ const CONFLICT_TITLE = '다른 운영자가 이 공연을 바꿨어요';
 function conflictNotice() {
   state.message = { tone: 'warn', title: CONFLICT_TITLE, message: '내 변경은 아직 저장되지 않았어요. 최신 내용을 불러와야 다시 저장할 수 있어요.', action: ['최신 내용 불러오기', 'open-conflict'] };
   renderMessage();
+  if ($('#dialog').open) dialogAlert(state.message.message, 'warn', CONFLICT_TITLE);
 }
 // Saving over another operator's change is never offered: the only way on is
 // to load the latest version, which drops the local changes.
