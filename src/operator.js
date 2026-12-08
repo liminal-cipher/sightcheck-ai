@@ -57,7 +57,8 @@ function checkSizes(values, names, what, limits) {
   });
 }
 const measures = (prefix, text, values, names, help = '', o = {}) => `<fieldset class="field">${`<legend class="label">${escape(text)}</legend>`}<div class="measures">${names.map((name, i) => measureBox(`${prefix}-${i}`, name, values?.[i], `${text} ${name}`, { ...o, min: Array.isArray(o.min) ? o.min[i] : o.min })).join('')}</div>${help ? `<small class="help">${escape(help)}</small>` : ''}</fieldset>`;
-const check = (id, text, checked = false, required = false) => `<label class="check" for="${id}"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} ${required ? 'required' : ''}><span>${escape(text)}</span></label>`;
+// off: shown but fixed (disabled, kept so by applyBusy through data-off).
+const check = (id, text, checked = false, required = false, off = false) => `<label class="check" for="${id}"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} ${required ? 'required' : ''} ${off ? 'disabled data-off' : ''}><span>${escape(text)}</span></label>`;
 const choices = (name, options, selected, className = '') => `<div class="choices ${className}">${options.map(([v, title, desc]) => `<label class="choice" for="${name}-${v}"><input type="radio" id="${name}-${v}" name="${name}" value="${v}" ${v === selected ? 'checked' : ''}><span class="choice-title">${escape(title)}</span>${desc ? `<span class="choice-desc">${escape(desc)}</span>` : ''}</label>`).join('')}</div>`;
 const radioValue = name => document.querySelector(`input[name="${name}"]:checked`)?.value || '';
 const button = (text, action, className = '', extra = '') => `<button type="button" class="button ${className}" data-action="${action}" ${extra}>${escape(text)}</button>`;
@@ -364,7 +365,7 @@ function targetPanel() {
     ${field('target-name', '이름', target.name, { required: true, max: 80 })}
     ${measures('target-size', '크기 (m)', target.size, ['폭', '높이'], '', { nudge: .1, min: SIZE_LIMITS.target[0] })}
     ${measures('target-position', '위치 (m)', target.position, ['좌우', '높이', '앞뒤'], '영역의 가운데를 기준으로 적어 주세요.', { nudge: .1 })}
-    ${check('target-default', '관객 화면에 처음 보여 줄 대상', isDefault)}
+    ${check('target-default', '관객 화면에 처음 보여 줄 대상', isDefault, false, isDefault)}
   </div><div class="panel-actions">${items.length > 1 ? button('삭제', 'delete-target', 'text muted') : ''}${submit('저장', 'primary grow')}</div></form>`;
 }
 

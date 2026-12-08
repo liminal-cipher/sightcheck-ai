@@ -153,6 +153,8 @@ textarea.code { font: var(--type-body-small); font-family: ui-monospace, Consola
 .check { display: flex; align-items: flex-start; gap: 8px; font: var(--type-body-small); cursor: pointer; }
 .check input { appearance: none; flex: none; display: grid; place-content: center; width: 16px; height: 16px; margin: 2px 0 0; border: 1px solid var(--color-text); background: var(--color-bg); cursor: pointer; }
 .check input:checked::after { content: ''; width: 8px; height: 8px; background: var(--color-text); }
+/* A fixed choice (e.g. the target already shown first) reads as settled, not clickable. */
+.check:has(input[data-off]), .check input[data-off] { color: var(--color-text-muted); cursor: default; }
 .copy-row { display: flex; align-items: center; gap: 8px; }
 .note { padding: 12px 14px; background: var(--color-surface); font: var(--type-body-small); }
 .note.warn { background: var(--color-warning-soft); color: var(--color-warning); }
