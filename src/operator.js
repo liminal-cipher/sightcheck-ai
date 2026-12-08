@@ -677,11 +677,8 @@ async function loadProject(id, eventId, { preserve = true } = {}) {
     const events = data.project.events;
     const wanted = events.find(e => e.id === eventId) || events[0];
     state.event = null;
-    if (wanted) {
-      const event = wanted.model ? wanted : (await api(`/events/${pathId(wanted.id)}`, { signal: controller.signal })).event;
-      if (sequence !== state.sequence) return;
-      await acceptEvent(event);
-    }
+    // GET /projects/:id returns each show whole, model included.
+    if (wanted) await acceptEvent(wanted);
     state.selectedSeat = draft()?.selection?.selectedSeat || seats()[0]?.label || '';
     state.targetId = draft()?.selection?.targetId || draft()?.model.activeTargetId || '';
     state.obstacleId = draft()?.selection?.obstacleId || '';
@@ -719,9 +716,7 @@ async function latestEvent(id) {
   const projectId = state.project?.id;
   const data = await api(`/projects/${pathId(projectId)}`);
   if (state.event?.id !== id || state.project?.id !== projectId) return null;
-  const summary = data.project?.events?.find(event => event.id === id);
-  const event = summary?.model ? summary : (await api(`/events/${pathId(id)}`)).event;
-  return state.event?.id === id ? event : null;
+  return data.project?.events?.find(event => event.id === id) || null;
 }
 async function recoverConflict(id) {
   const event = await latestEvent(id);
