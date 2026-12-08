@@ -5,6 +5,20 @@ import { getSeats, getObstacles, eyePosition, analyzeSightline, getTarget, targe
 // marks only the selected seat, teal (color/seat-compared) the compared one.
 const color = { seat: '#5c5c5e', selected: '#b0122c', compared: '#0e6b75', wood: '#55403a', dark: '#171820', rail: '#343b47', backdrop: '#2a2a2d' };
 
+// Frees everything a subtree holds on the GPU. InstancedMesh keeps its own
+// instance buffers, which only its dispose() releases.
+export function disposeTree(root) {
+  const geometries = new Set(), materials = new Set(), textures = new Set(), instanced = new Set();
+  root.traverse(object => {
+    if (object.isInstancedMesh) instanced.add(object);
+    if (object.geometry) geometries.add(object.geometry);
+    for (const mat of Array.isArray(object.material) ? object.material : object.material ? [object.material] : []) {
+      materials.add(mat); if (mat.map) textures.add(mat.map);
+    }
+  });
+  instanced.forEach(x => x.dispose()); geometries.forEach(x => x.dispose()); materials.forEach(x => x.dispose()); textures.forEach(x => x.dispose());
+}
+
 export class VenueViewer {
   constructor(container, onStatus) {
     this.container = container;
@@ -27,7 +41,7 @@ export class VenueViewer {
       this.canvas.setAttribute('role', 'img');
       this.canvas.setAttribute('aria-label', '선택 좌석의 3D 시야. 드래그하거나 방향키로 둘러보세요.');
       container.append(this.canvas);
-      this.canvas.addEventListener('webglcontextlost', event => {event.preventDefault(); onStatus('그래픽 연결이 끊겼습니다. 페이지를 새로고침하세요.');});
+      this.canvas.addEventListener('webglcontextlost', event => {event.preventDefault(); if (!this.destroyed) onStatus('그래픽 연결이 끊겼습니다. 페이지를 새로고침하세요.');});
       this.canvas.addEventListener('webglcontextrestored', () => this.schedule());
       this.bindInteraction();
       this.resizeObserver = new ResizeObserver(() => this.schedule());
@@ -81,17 +95,7 @@ export class VenueViewer {
   rebuild(model, layout) {
     this.model = model; this.view.layout = layout; this.seats = getSeats(model);
     if (this.unavailable) return;
-    if (this.root) {
-      this.scene.remove(this.root);
-      const geometries = new Set(), materials = new Set(), textures = new Set();
-      this.root.traverse(object => {
-        if (object.geometry) geometries.add(object.geometry);
-        for (const mat of Array.isArray(object.material) ? object.material : object.material ? [object.material] : []) {
-          materials.add(mat); if (mat.map) textures.add(mat.map);
-        }
-      });
-      geometries.forEach(x => x.dispose()); materials.forEach(x => x.dispose()); textures.forEach(x => x.dispose());
-    }
+    if (this.root) { this.scene.remove(this.root); disposeTree(this.root); }
     const root = this.root = new THREE.Group(); this.scene.add(root);
     if (model.schemaVersion===3) {this.rebuildVenue(root,model,layout);return;}
     root.add(new THREE.HemisphereLight('#f5eee3', '#303347', 2.2));
@@ -333,11 +337,12 @@ export class VenueViewer {
     link.href = out.toDataURL('image/png'); link.download = `sightcheck-${seats.replace(/\W/g, '-')}.png`;
     document.body.append(link); link.click(); link.remove();
   }
+  // Releases the GPU objects and the WebGL context itself (browsers cap live
+  // contexts per page); a later `new VenueViewer` makes a fresh canvas.
   destroy() {
+    if (this.destroyed) return;
     this.destroyed=true;this.resizeObserver?.disconnect();
-    const geometries=new Set(),materials=new Set(),textures=new Set();
-    this.scene.traverse(o=> {if(o.geometry)geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:o.material?[o.material]:[]){materials.add(m);if(m.map)textures.add(m.map);}});
-    geometries.forEach(g=>g.dispose());textures.forEach(t=>t.dispose());materials.forEach(m=>m.dispose());
-    this.renderer?.dispose();this.canvas?.remove();
+    disposeTree(this.scene);
+    this.renderer?.dispose();this.renderer?.forceContextLoss();this.canvas?.remove();
   }
 }
