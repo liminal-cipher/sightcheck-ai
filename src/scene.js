@@ -6,15 +6,19 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getSeats, getObstacles, eyePosition, analyzeSightline, getTarget, targetQuaternion } from './model.js';
 
 // Neutral grays follow the 3D placeholders in the Figma file; red (color/accent)
-// marks only the selected seat, teal (color/seat-compared) the compared one.
-// The obstacle picked in the operator's 02 배치 step gets a white
-// (color/on-overlay) outline, as in Figma frame "02 배치".
+// marks only the selected seat, teal (color/seat-compared) the remembered seat
+// while comparing (see seatColor). The obstacle picked in the operator's
+// 02 배치 step gets a white (color/on-overlay) outline, as in Figma frame "02 배치".
 const color = { seat: '#5c5c5e', selected: '#b0122c', compared: '#0e6b75', wood: '#55403a', dark: '#171820', rail: '#343b47', backdrop: '#2a2a2d', outline: '#ffffff' };
 const OUTLINE_PX = 1.5;
 
-// The color of seat `id` in a view.
+// The color of seat `id` in a view. While comparing, seat A (`selected`, the
+// remembered seat) is teal and seat B (`comparison`, the booking page's
+// current seat) red, as on the booking page's seat map. Without a comparison
+// the selected seat is red.
 export function seatColor(id, {selected, comparison}) {
-  return id === selected ? color.selected : id === comparison ? color.compared : color.seat;
+  if (comparison != null) return id === comparison ? color.selected : id === selected ? color.compared : color.seat;
+  return id === selected ? color.selected : color.seat;
 }
 
 // A convex polygon, counter-clockwise in its own (a, b) plane, extruded along

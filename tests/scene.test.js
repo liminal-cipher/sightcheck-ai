@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {VenueViewer, disposeTree, seatGeometry} from '../src/scene.js';
+import {VenueViewer, disposeTree, seatGeometry, seatColor} from '../src/scene.js';
 import {toVenueModel, DEFAULT_MODEL} from '../src/model.js';
 
 const disposed = target => { const flag = {value: false}; target.addEventListener('dispose', () => { flag.value = true; }); return flag; };
@@ -87,4 +87,22 @@ test('all seats are one instanced mesh, freed by the next rebuild', () => {
   viewer.rebuild(model, 'theatre');
   assert.deepEqual(flags.map(f => f.value), [true, true, true]);
   assert.notEqual(viewer.seatMesh, first);
+});
+
+test('a single seat is red; while comparing A is teal and B red, as on the booking map', () => {
+  const red = '#b0122c', teal = '#0e6b75', gray = '#5c5c5e';
+  assert.deepEqual([3, 4].map(id => seatColor(id, {selected: 3, comparison: null})), [red, gray]);
+  assert.deepEqual([3, 4, 5].map(id => seatColor(id, {selected: 3, comparison: 4})), [teal, red, gray]);
+  // The compare waiting state (A kept, no B yet) still shows a single seat.
+  assert.equal(seatColor(3, {selected: 3, comparison: undefined}), red);
+
+  const viewer = sceneViewer();
+  viewer.rebuild(toVenueModel(DEFAULT_MODEL), 'theatre');
+  const painted = (...ids) => ids.map(id => `#${viewer.seatMesh.getColorAt(id, new THREE.Color()).getHexString()}`);
+  viewer.setView({selected: 2, comparison: null});
+  assert.deepEqual(painted(2, 7), [red, gray]);
+  viewer.setView({selected: 2, comparison: 7});
+  assert.deepEqual(painted(2, 7, 9), [teal, red, gray]);
+  viewer.setView({selected: 7, comparison: null});
+  assert.deepEqual(painted(2, 7), [gray, red]);
 });
