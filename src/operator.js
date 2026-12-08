@@ -30,7 +30,7 @@ let preview, previewKey = '', photoSequence = 0, toastTimer;
 // ---- markup helpers ---------------------------------------------------------
 const label = text => `<span class="label">${escape(text)}</span>`;
 const field = (id, text, value = '', o = {}) => `<label class="field" for="${id}">${label(text)}${o.nudge ? '<span class="input stepper-box">' : ''}<input ${o.nudge ? nudgeAttrs(o) : 'class="input"'} id="${id}" type="${o.type || 'text'}" value="${escape(value)}" ${o.required ? 'required' : ''} ${o.max ? `maxlength="${o.max}"` : ''} ${o.type === 'number' ? 'step="any"' : ''} ${o.placeholder ? `placeholder="${escape(o.placeholder)}"` : ''} ${o.readonly ? 'readonly' : ''}>${o.nudge ? `${stepper(id, text, o.nudge)}</span>` : ''}${o.help ? `<small class="help">${escape(o.help)}</small>` : ''}</label>`;
-const textarea = (id, text, value = '', o = {}) => `<label class="field" for="${id}">${label(text)}<textarea class="input" id="${id}" rows="${o.rows || 3}" ${o.required ? 'required' : ''} ${o.max ? `maxlength="${o.max}"` : ''} ${o.placeholder ? `placeholder="${escape(o.placeholder)}"` : ''} ${o.readonly ? 'readonly' : ''}>${escape(value)}</textarea></label>`;
+const textarea = (id, text, value = '', o = {}) => `<label class="field" for="${id}">${label(text)}<textarea class="input${o.className ? ` ${o.className}` : ''}" id="${id}" rows="${o.rows || 3}" ${o.required ? 'required' : ''} ${o.max ? `maxlength="${o.max}"` : ''} ${o.placeholder ? `placeholder="${escape(o.placeholder)}"` : ''} ${o.readonly ? 'readonly' : ''}>${escape(value)}</textarea></label>`;
 const selectField = (id, text, options, selected) => `<label class="field" for="${id}">${label(text)}<select class="input" id="${id}">${options.map(([v, t]) => `<option value="${escape(v)}" ${String(v) === String(selected) ? 'selected' : ''}>${escape(t)}</option>`).join('')}</select></label>`;
 // 12 → "12.0", 0.25 → "0.25"; computed values can carry float noise, so cap at 6 decimals.
 const metres = v => typeof v === 'number' && Number.isFinite(v) ? (Number.isInteger(v) ? v.toFixed(1) : String(Number(v.toFixed(6)))) : '';
@@ -337,7 +337,8 @@ function floorPanel() {
   return `<form class="panel" id="floor-form"><div class="panel-body">${spaceTabs()}
     <h2 class="panel-title">${picked.length ? `선택한 좌석 ${picked.length}석` : '좌석을 골라 주세요'}</h2>
     <p class="muted small">${escape(summary)}</p>
-    ${field('seat-floor', '바닥 높이 (m)', floors.length === 1 ? metres(floors[0]) : '', { type: 'number', required: true, nudge: .1, help: '눈높이가 아니라 좌석이 놓인 바닥의 높이예요.' })}
+    ${field('seat-floor', '바닥 높이 (m)', floors.length === 1 ? metres(floors[0]) : '', { type: 'number', required: true, nudge: .1 })}
+    <small class="help">눈높이가 아니라 좌석이 놓인 바닥의 높이예요.</small>
   </div><div class="panel-actions">${submit(picked.length ? `${picked.length}석에 적용` : '적용', 'primary grow', picked.length ? '' : 'data-off')}</div></form>`;
 }
 function layoutTabs(m) { return tabs('layout', [['obstacles', `설치물 ${obstacles(m).length}`], ['targets', `관람대상 ${targets(m).length}`]]); }
@@ -408,7 +409,7 @@ function reviewPanel() {
   // Whether a photo is shown to the audience is fixed when it is uploaded (the API has no
   // way to change it later), so the Figma checkbox here is a read-only line instead.
   return `<form class="panel" id="review-form-${id}"><div class="panel-body">${head}
-    ${textarea(`review-note-${id}`, '판단 메모', review?.note || '', { required: true, max: 800, rows: 4, placeholder: '예: 난간 위치와 높이가 사진과 같아요.' })}
+    ${textarea(`review-note-${id}`, '판단 메모', review?.note || '', { required: true, max: 800, rows: 4, className: 'memo tall', placeholder: '예: 난간 위치와 높이가 사진과 같아요.' })}
     <p class="muted small">${evidence.sharePhoto ? '관객 화면에도 보여 주는 사진이에요.' : '운영자만 보는 사진이에요.'}${review ? ` 마지막 판단은 ‘${review.status === 'matched' ? '사진과 일치' : '차이 있음'}’이에요.` : ''}</p>
   </div><div class="panel-actions"><button type="submit" name="status" value="mismatch" class="button outline">차이 있음</button><button type="submit" name="status" value="matched" class="button primary grow">사진과 일치</button></div></form>`;
 }
@@ -428,7 +429,7 @@ function publishPanel() {
   return `<form class="panel" id="publish-form"><div class="panel-body"><h2 class="panel-title">게시</h2>
     ${publication?.stale ? '<p class="note warn">배치나 회차가 바뀌어서 게시가 멈췄어요. 다시 게시하면 새 링크가 나와요.</p>' : ''}
     ${live ? '<p class="muted small">다시 게시하면 지금 링크는 더 쓸 수 없고 새 링크가 나와요.</p>' : ''}
-    <div class="field">${label('공개 방식')}${choices('publication-mode', [['reviewed', '사진 확인 마친 좌석으로 공개', '고른 좌석 모두 ‘대조’에서 사진과 일치해야 게시돼요.'], ['demo', '검수 전 시연으로 공개', '관객 화면에 ‘시연’이라고 표시돼요.']], 'reviewed')}</div>
+    <div class="field choice-field">${label('공개 방식')}${choices('publication-mode', [['reviewed', '사진 확인 마친 좌석으로 공개', '고른 좌석 모두 ‘대조’에서 사진과 일치해야 게시돼요.'], ['demo', '검수 전 시연으로 공개', '관객 화면에 ‘시연’이라고 표시돼요.']], 'reviewed')}</div>
     ${field('publication-reviewer', '게시 책임자', '', { required: true, max: 80, placeholder: '이름을 적어 주세요' })}
     ${field('publication-origins', '위젯을 넣을 예매 사이트', '', { placeholder: 'https://tickets.example.com', help: '여러 곳이면 쉼표로 나눠 적어 주세요.' })}
     <hr class="rule">
@@ -558,9 +559,9 @@ function placeLabels() {
 
 // ---- dialogs ------------------------------------------------------------------------
 function photoPicker(photo) {
-  const pick = text => `<label class="button outline compact" for="photo-file">${text}</label>`;
+  const pick = (text, style = 'outline compact') => `<label class="button ${style}" for="photo-file">${text}</label>`;
   if (photo?.processing) return '<p class="muted small">사진을 JPEG로 바꾸고 있어요…</p>';
-  if (photo?.dataUrl) return `<img class="thumb" src="${escape(photo.dataUrl)}" alt=""><span class="file-info"><span>${escape(photo.name)}</span><small>JPEG · ${(photo.bytes / 1_000_000).toFixed(1)}MB</small></span>${pick('다시 고르기')}`;
+  if (photo?.dataUrl) return `<img class="thumb" src="${escape(photo.dataUrl)}" alt=""><span class="file-info"><span>${escape(photo.name)}</span><small>JPEG · ${(photo.bytes / 1_000_000).toFixed(1)}MB</small></span>${pick('다시 고르기', 'text')}`;
   return `<span class="file-info"><span>${photo?.error ? escape(photo.error) : '사진을 골라 주세요'}</span><small>JPEG·PNG·WebP · 올릴 때 1.5MB 이하 JPEG로 바뀌어요</small></span>${pick('사진 고르기')}`;
 }
 // Deleting and stopping a publication act at once, so each asks first.
@@ -587,7 +588,7 @@ function dialogView(kind) {
     ${d.dirty || d.pending.size ? '<p class="note warn">저장하지 않은 변경이 있어요. 먼저 저장해야 사진을 올릴 수 있어요.</p>' : ''}
     <input id="photo-file" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp"><div class="file-box" id="photo-preview">${photoPicker(photoDraft())}</div>
     <div class="row-2">${field('photo-captured-at', '찍은 날', localDate(), { type: 'date', required: true })}${field('photo-lens', '렌즈·카메라', '', { required: true, max: 100, placeholder: '예: 휴대폰 기본 1배' })}</div>
-    ${textarea('photo-note', '찍을 때 상황', '', { required: true, max: 500, placeholder: '예: 가을 공연 세트를 설치한 뒤, 무대 가운데를 보고 찍었어요.' })}
+    ${textarea('photo-note', '찍을 때 상황', '', { required: true, max: 500, className: 'memo', placeholder: '예: 가을 공연 세트를 설치한 뒤, 무대 가운데를 보고 찍었어요.' })}
     ${check('photo-share', '관객 화면에도 이 사진 보여 주기 (찍힌 사람의 동의를 받았어요)')}
     <p class="muted small">위치 같은 사진 정보는 올릴 때 지워져요. 사진 속 얼굴과 글자는 그대로 남아요.</p>
     <div class="dialog-actions">${button('취소', 'close-dialog', 'text muted')}${submit('사진 올리기')}</div></form>`;

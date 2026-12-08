@@ -21,6 +21,8 @@ p, h1, h2 { margin: 0; }
 .crumb { display: flex; align-items: center; padding: 0; border: 0; background: none; font: var(--type-body); white-space: nowrap; cursor: pointer; }
 .crumb-sep { margin: 0 10px; }
 .caret { margin-left: 6px; font-size: 12px; }
+/* The caret shows only while the menu is open (42:298 vs 41:5). */
+.crumb[aria-expanded="false"] .caret { display: none; }
 .save-status { font: var(--type-body-small); color: var(--color-text-muted); }
 
 /* 공연 바꾸기 menu (42:378) */
@@ -32,15 +34,18 @@ p, h1, h2 { margin: 0; }
 .menu-text small { font: var(--type-body-small); color: var(--color-text-muted); }
 .menu-badge { flex: none; font: var(--type-label); letter-spacing: var(--tracking-label); }
 .menu .rule { margin: 0; }
-.menu .menu-action { justify-content: flex-start; padding: 8px 12px; text-decoration: none; }
+.menu .menu-action { justify-content: flex-start; padding: 6px 12px 4px; text-decoration: none; }
+.menu .rule + .menu-action { padding: 10px 12px 6px; }
 .menu .menu-action.muted { color: var(--color-text-muted); font: var(--type-button); letter-spacing: var(--tracking-button); }
 
 /* Body: step rail | workspace | inspector */
 .studio-body { flex: 1; min-height: 0; display: flex; }
 .steps { flex: none; display: flex; flex-direction: column; gap: 4px; width: 200px; padding: 24px 16px; border-right: 1px solid var(--color-border); background: var(--color-surface); }
-.step { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid transparent; background: none; color: var(--color-text-muted); text-align: left; cursor: pointer; }
+/* Only the current step and tab carry a stroke; the others reserve none
+   (44 px steps, 40 px tabs), as in the design. */
+.step { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 0; background: none; color: var(--color-text-muted); text-align: left; cursor: pointer; }
 .step-no { font: var(--type-label); letter-spacing: var(--tracking-label); }
-.step[aria-current="step"] { border-color: var(--color-text); background: var(--color-bg); color: var(--color-text); }
+.step[aria-current="step"] { border: 1px solid var(--color-text); background: var(--color-bg); color: var(--color-text); }
 .step[aria-current="step"] .step-name { font: var(--type-h3); }
 .step:not([aria-current="step"]):hover { color: var(--color-text); }
 
@@ -53,8 +58,8 @@ p, h1, h2 { margin: 0; }
 .webgl-fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; color: var(--color-on-overlay); font: var(--type-body-small); text-align: center; }
 .scene-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .tag { position: absolute; top: 16px; left: 16px; padding: 4px 8px; background: var(--color-overlay); color: var(--color-on-overlay); font: var(--type-label); letter-spacing: var(--tracking-label); pointer-events: none; }
-.view-toggle { position: absolute; top: 16px; right: 16px; display: flex; padding: 2px; background: var(--color-overlay); }
-.view-toggle button { padding: 6px 12px; border: 0; background: none; color: var(--color-on-overlay); font: var(--type-body-small); cursor: pointer; }
+.view-toggle { position: absolute; top: 16px; right: 12px; display: flex; padding: 2px; background: var(--color-overlay); }
+.view-toggle button { padding: 6px 12px; border: 0; background: none; color: rgb(255 255 255 / 80%); font: var(--type-body-small); cursor: pointer; }
 .view-toggle button[aria-pressed="true"] { background: var(--color-bg); color: var(--color-text); }
 .result-chip { position: absolute; left: 16px; bottom: 16px; padding: 6px 12px; background: var(--color-overlay); color: var(--color-on-overlay); font: var(--type-h3); pointer-events: none; }
 .obstacle-label { position: absolute; transform: translate(-50%, -100%); padding: 2px 6px; color: rgb(255 255 255 / 85%); font: var(--type-label); letter-spacing: var(--tracking-label); white-space: nowrap; }
@@ -105,11 +110,11 @@ p, h1, h2 { margin: 0; }
 .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
 .panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; overflow: auto; margin: 0 -4px; padding: 0 4px 4px; }
 .panel-actions { flex: none; display: flex; align-items: center; gap: 16px; }
-.panel-actions.column { flex-direction: column; align-items: stretch; gap: 12px; }
+.panel-actions.column { flex-direction: column; align-items: stretch; gap: 16px; }
 .panel-title { font: var(--type-h2); letter-spacing: var(--tracking-h2); }
-.tabs { display: flex; gap: 24px; }
-.tab { padding: 8px 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--color-text-muted); font: var(--type-body); cursor: pointer; }
-.tab[aria-selected="true"] { border-bottom-color: var(--color-text); color: var(--color-text); font: var(--type-h3); }
+.tabs { display: flex; align-items: flex-start; gap: 24px; }
+.tab { padding: 8px 0; border: 0; background: none; color: var(--color-text-muted); font: var(--type-body); cursor: pointer; }
+.tab[aria-selected="true"] { border-bottom: 2px solid var(--color-text); color: var(--color-text); font: var(--type-h3); }
 .list { display: flex; flex-direction: column; }
 .list-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 0; background: none; text-align: left; cursor: pointer; }
 .list-row small { font: var(--type-label); letter-spacing: var(--tracking-label); color: var(--color-text-muted); }
@@ -120,12 +125,17 @@ p, h1, h2 { margin: 0; }
 .stack { display: flex; flex-direction: column; gap: 16px; }
 .stack.tight { gap: 8px; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.field.choice-field { gap: 8px; }
 .label { padding: 0; font: var(--type-label); letter-spacing: var(--tracking-label); color: var(--color-text-muted); }
 .input { width: 100%; padding: 9px 12px; border: 1px solid var(--color-border); border-radius: 0; background: var(--color-bg); font: var(--type-body); }
 .input::placeholder { color: var(--color-text-muted); }
 .input:focus, .affix:focus-within { outline: 2px solid var(--color-text); outline-offset: -1px; }
 textarea.input { min-height: 72px; resize: vertical; }
-textarea.code { font: var(--type-body-small); font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+/* Free-text notes start at a fixed height: 72 px, or 96 px for 판단 메모. */
+textarea.memo { height: 72px; padding: 10px 12px; }
+textarea.memo.tall { height: 96px; }
+/* The embed code reads as a read-only block in the UI font (38:497). */
+textarea.code { background: var(--color-surface); font: var(--type-body-small); word-break: break-all; }
 .measures { display: flex; gap: 6px; }
 /* Name sits above the number so the number gets the box's full width;
    inline names left about 44 px, which cut values such as 8.0575. */
@@ -200,7 +210,7 @@ textarea.code { font: var(--type-body-small); font-family: ui-monospace, Consola
 .is-bare .steps, .is-bare .inspector, .is-bare .views, .is-bare .seat-map { display: none; }
 .empty-state { flex: 1; display: flex; align-items: center; justify-content: center; overflow: auto; }
 .empty-card { display: flex; flex-direction: column; gap: 16px; width: min(440px, 100%); }
-.empty-title { font: var(--type-h1); letter-spacing: var(--tracking-h1); }
+.empty-title { font: var(--type-h1); letter-spacing: var(--tracking-h1); text-wrap: balance; }
 
 /* Dialogs (사진 올리기 42:265) */
 .dialog { width: 520px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); padding: 28px 28px 24px; border: 0; background: var(--color-bg); color: var(--color-text); }
