@@ -1,7 +1,7 @@
 /* Gray booking-site wireframe around the widget (Figma "좌석 선택" frame 11:70).
    Its grays are intentionally not design tokens: they stand for someone else's site.
    Unlike the Figma frame, the checkout box sits under the seat map so the whole
-   page fits a laptop screen (about 680 px tall) without scrolling. */
+   page fits a laptop screen (692 px tall while comparing) without scrolling. */
 * { box-sizing: border-box; }
 body { margin: 0; background: #f2f2f2; color: #737373; font: var(--type-body); font-synthesis: none; -webkit-font-smoothing: antialiased; }
 h1, p { margin: 0; }
@@ -9,7 +9,7 @@ h1, p { margin: 0; }
 .site-name { font: var(--type-h3); }
 .site-steps { font: var(--type-body-small); }
 .site-steps span { margin: 0 12px; }
-.site-body { display: flex; align-items: flex-start; gap: 24px; padding: 24px 32px; }
+.site-body { display: flex; align-items: flex-start; gap: 24px; padding: 32px; }
 .left-column { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .seat-card { display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #fff; border: 1px solid #dbdbdb; }
 .seat-card h1 { font: var(--type-h3); }
