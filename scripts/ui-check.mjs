@@ -14,6 +14,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { findBrowser, launchBrowser, BrowserNotFoundError } from './cdp-browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -152,6 +153,23 @@ async function livePublication(api) {
   return { event, slug: event.publication.slug, publication };
 }
 
+// A small RGB gradient PNG made here, so the check needs no image file.
+function testPng(width = 64, height = 40) {
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = bytes => { let c = 0xffffffff; for (const b of bytes) c = table[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8), tail = Buffer.alloc(4);
+    head.writeUInt32BE(data.length); head.write(type, 4, 'ascii');
+    tail.writeUInt32BE(crc(Buffer.concat([head.subarray(4), data])));
+    return Buffer.concat([head, data, tail]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2; // 8-bit RGB
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rows.set([40 + x * 3, 60 + y * 3, 120], y * (width * 3 + 1) + 1 + x * 3);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
 // What the widget should show for a seat, from the same code the widget runs.
 let widgetMath;
 async function expectedSeat(publication, label) {
@@ -173,7 +191,7 @@ function widgetSnapshot(frameSelector) {
   const state = {
     title: text('#title'), panel: text('.view-panel h2'), panelText: text('.view-panel p'),
     score: text('.score-value'), suffix: text('.score-suffix'), description: text('.result .description'),
-    dragHint: text('.drag-hint'), hint: text('.hint'), sceneHidden: d.querySelector('#scene').hidden,
+    dragHint: text('.drag-hint'), hint: text('.hint'), meta: text('.result-photo .meta'), sceneHidden: d.querySelector('#scene').hidden,
     tags: [...d.querySelectorAll('#view-content .tag')].map(t => t.textContent.trim()),
     compare: [...d.querySelectorAll('.compare-row')].map(r => `${r.querySelector('h2').textContent.trim()} = ${r.querySelector('.compare-value').textContent.trim()}`),
     actions: [...d.querySelectorAll('[data-action]')].map(b => b.dataset.action),
@@ -204,6 +222,8 @@ function operatorSnapshot() {
     forms: [...document.querySelectorAll('#editor form')].map(f => f.id),
     viewsHidden: document.querySelector('#views').hidden, photoViewHidden: document.querySelector('#photo-view').hidden,
     obstacles: [...document.querySelectorAll('#editor [data-obstacle]')].map(b => b.textContent.trim()),
+    viewMode: document.querySelector('[data-view][aria-pressed="true"]')?.dataset.view ?? null, sceneTag: text('#scene-tag'),
+    currentSeats: [...document.querySelectorAll('#seat-map .seat[data-current]')].map(b => b.dataset.seat),
     selectedObstacle: text('#editor [data-obstacle][aria-pressed="true"]'),
     dialog: dialog.open ? text('#dialog .dialog-title') : null,
     submit: text('#editor button[type="submit"]'),
@@ -249,6 +269,10 @@ const notNull = named('있음', got => typeof got === 'string' && got.length > 0
 const has = item => named(`${item} 포함`, got => Array.isArray(got) && got.includes(item));
 const lacks = item => named(`${item} 없음`, got => Array.isArray(got) && !got.includes(item));
 const attr = value => String(value).replace(/["\\]/g, '\\$&');
+// Sets a field's text and fires "input" like typing (number boxes cannot be
+// selected for page.fill, and an empty text cannot be typed).
+const setValue = (page, selector, text) => page.call((selector, text) => { const el = document.querySelector(selector); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); }, selector, text);
+const fieldValue = (page, selector) => page.call(selector => document.querySelector(selector)?.value ?? null, selector);
 
 // ---- check groups ---------------------------------------------------------------
 const FRAME = '#embed iframe';
@@ -305,13 +329,21 @@ async function widgetChecks(t) {
     await expectState(page, '게시한 좌석으로 돌아오기', widgetSnapshot, { panel: isNull, title: seatA.title, score: seatA.score, frameHeight: heightSynced }, [FRAME]);
   });
 
-  await t.step('widget.photo', '현장 사진 보기', page, async () => {
-    const evidence = publication.evidence.find(e => e.assetId && e.targetId === publication.model.activeTargetId);
-    if (!evidence) return { skip: '데모 게시에 관객 공개 현장 사진이 없어요 (npm run demo는 사진을 만들지 않아요)' };
-    const seat = await expectedSeat(publication, evidence.seatLabel);
+  await t.step('widget.photo', '현장 사진: API로 올리고 일치 기록 → 다시 게시 → 현장 사진 보기', page, async () => {
+    // The demo has no photos, so add one (shared with the audience) for seat A,
+    // record it as matching, and publish again: only a new publication carries it.
+    let { event } = await livePublication(t.api);
+    const added = await t.api(`/events/${event.id}/evidence`, { method: 'POST', body: { expectedRevision: event.revision, seatLabel: seatA.label, photoDataUrl: `data:image/png;base64,${testPng().toString('base64')}`, capturedAt: '2026-11-20', eyeHeightM: 1.2, lens: 'UI 점검 합성 그림', note: 'UI 점검용으로 만든 그림이에요.', sharePhoto: true } });
+    event = (await t.api(`/events/${event.id}/reviews`, { method: 'POST', body: { expectedRevision: added.event.revision, evidenceId: added.evidence.id, status: 'matched', note: 'UI 점검' } })).event;
+    event = (await t.api(`/events/${event.id}/publish`, { method: 'POST', body: { expectedRevision: event.revision, mode: 'demo', seatLabels: event.model.seats.map(s => s.label), rightsConfirmed: true, reviewer: 'UI 점검', allowedOrigins: [] } })).event;
+    const { publication: republished } = await t.api(`/publications/${event.publication.slug}`);
+    if (!republished.evidence.some(e => e.seatLabel === seatA.label && e.assetId)) throw new Error(`다시 게시한 공연에 ${seatA.label}의 관객 공개 사진이 없어요.`);
+    const seat = await expectedSeat(republished, seatA.label);
+    await page.goto(`${t.base}/integration.html?publication=${event.publication.slug}`);
     await page.click(`#seats .seat[data-label="${attr(seat.label)}"]`, { what: `예매 좌석 ${seat.label}` });
+    await expectState(page, `${seat.label} 시야`, widgetSnapshot, { title: seat.title, score: seat.score, actions: has('photo') }, [FRAME]);
     await page.click('[data-action="photo"]', { frame: FRAME, what: '현장 사진 보기' });
-    await expectState(page, '현장 사진', widgetSnapshot, { photoLoaded: true, tags: ['현장 사진'], description: '이 좌석에서 직접 찍은 사진이에요.', frameHeight: heightSynced }, [FRAME]);
+    await expectState(page, '현장 사진', widgetSnapshot, { photoLoaded: true, tags: ['현장 사진'], description: '이 좌석에서 직접 찍은 사진이에요.', meta: '2026년 11월 20일 촬영 · 눈높이 1.2m · UI 점검 합성 그림', frameHeight: heightSynced }, [FRAME]);
     await page.click('[data-action="back-to-3d"]', { frame: FRAME, what: '3D 시야로 돌아가기' });
     await expectState(page, '3D로 돌아오기', widgetSnapshot, { score: seat.score, photoLoaded: false }, [FRAME]);
   });
@@ -362,6 +394,41 @@ async function operatorChecks(t, width, height) {
     });
   }
 
+  // Behaviour checks that need no second screen size run at 1440 only.
+  const wide = width === 1440;
+  if (wide) await t.step(`${name}.form-memory`, '입력 기억: 공간 정보 → 좌석 높이 탭·02 배치 → 돌아와도 그대로', page, async () => {
+    await page.click('[data-step="space"]', { what: '01 공간 단계' });
+    await expectState(page, '01 공간 화면', operatorSnapshot, { ...saved, forms: has('space-form') });
+    const original = await fieldValue(page, '#event-session'), typed = 'UI 점검 · 저장 안 한 회차';
+    await page.fill('#event-session', typed);
+    await expectState(page, '입력한 뒤', operatorSnapshot, { message: isNull, status: '저장하지 않은 변경이 있어요' });
+    const kept = async where => { const now = await fieldValue(page, '#event-session'); if (now !== typed) throw new Error(`${where}: 적용 회차가 "${now}"예요 (기대 "${typed}").`); };
+    await page.click('[data-tab="space:floor"]', { what: '좌석 높이 탭' });
+    await expectState(page, '좌석 높이 탭', operatorSnapshot, { forms: has('floor-form'), status: '저장하지 않은 변경이 있어요' });
+    await page.click('[data-tab="space:info"]', { what: '공간 정보 탭' });
+    await expectState(page, '공간 정보 탭', operatorSnapshot, { forms: has('space-form') });
+    await kept('탭을 오간 뒤');
+    await page.click('[data-step="layout"]', { what: '02 배치 단계' });
+    await expectState(page, '02 배치 화면', operatorSnapshot, { step: 'layout', status: '저장하지 않은 변경이 있어요' });
+    await page.click('[data-step="space"]', { what: '01 공간 단계' });
+    await expectState(page, '01 공간 화면', operatorSnapshot, { step: 'space', forms: has('space-form'), status: '저장하지 않은 변경이 있어요' });
+    await kept('단계를 오간 뒤');
+    // Typing the old text back leaves nothing unsaved.
+    await setValue(page, '#event-session', original);
+    await expectState(page, '원래 값으로 되돌린 뒤', operatorSnapshot, saved);
+  });
+
+  if (wide) await t.step(`${name}.overview-seat`, '01 공간 전체 보기에는 고른 좌석 없음, 좌석을 누르면 그 시점과 표시, 02 배치는 유지', page, async () => {
+    await expectState(page, '01 공간 전체 보기', operatorSnapshot, { step: 'space', viewMode: 'overview', currentSeats: [] });
+    const label = await page.call(() => document.querySelectorAll('#seat-map .seat')[3]?.dataset.seat);
+    await page.click(`#seat-map .seat[data-seat="${attr(label)}"]`, { what: `좌석 ${label}` });
+    await expectState(page, `${label} 시점`, operatorSnapshot, { viewMode: 'seat', currentSeats: [label], sceneTag: /시점$/ });
+    await page.click('[data-view="overview"]', { what: '공간 전체 보기' });
+    await expectState(page, '다시 공간 전체', operatorSnapshot, { viewMode: 'overview', currentSeats: [], sceneTag: '공간 전체' });
+    await page.click('[data-step="layout"]', { what: '02 배치 단계' });
+    await expectState(page, '02 배치 화면', operatorSnapshot, { step: 'layout', viewMode: 'seat', currentSeats: [label] });
+  });
+
   await t.step(`${name}.stepper`, '무대 폭 ▲ 버튼: 0.1 올라가고 저장 안 된 변경 표시', page, async () => {
     await page.click('[data-step="space"]', { what: '01 공간 단계' });
     await expectState(page, '01 공간 화면', operatorSnapshot, { ...saved, forms: has('space-form') });
@@ -377,6 +444,24 @@ async function operatorChecks(t, width, height) {
     await expectState(page, '저장 끝', operatorSnapshot, { ...saved, toast: '공간 정보를 저장했어요.' });
     const stored = (await event()).model.stageWidth;
     if (stored !== stageWidth) throw new Error(`서버의 무대 폭이 ${stored}예요 (기대 ${stageWidth}).`);
+  });
+
+  if (wide) await t.step(`${name}.stage-limits`, '무대 폭 250은 저장 거절(서버 값 그대로), ▼는 최솟값 2에서 멈춤', page, async () => {
+    const rendered = await page.call(() => document.querySelector('#stage-size-0').defaultValue);
+    await setValue(page, '#stage-size-0', '250');
+    await page.click('#space-form button[type="submit"]', { what: '저장 버튼' });
+    await expectState(page, '범위 안내', operatorSnapshot, { message: /무대 폭은 2~200m 사이로 적어 주세요\./, status: '저장하지 않은 변경이 있어요' });
+    const stored = (await event()).model.stageWidth;
+    if (stored !== stageWidth) throw new Error(`거절한 값이 저장됐어요: 서버의 무대 폭 ${stored} (기대 ${stageWidth}).`);
+    await setValue(page, '#stage-size-0', '2.05');
+    const down = 'button[data-nudge-for="stage-size-0"][data-delta="-0.1"]';
+    for (const want of ['2.0', '2.0']) {
+      await page.click(down, { what: '무대 폭 0.1 내리기' });
+      await page.waitFor(`▼ 뒤 무대 폭이 ${want}이어야 해요`, want => document.querySelector('#stage-size-0').value === want || `지금 값 ${document.querySelector('#stage-size-0').value}`, [want]);
+    }
+    await setValue(page, '#stage-size-0', rendered);
+    await page.click('#message [data-action="dismiss"]', { what: '안내 닫기' });
+    await expectState(page, '되돌린 뒤', operatorSnapshot, saved);
   });
 
   await t.step(`${name}.obstacle-add`, '설치물 추가 후 저장', page, async () => {
@@ -404,6 +489,53 @@ async function operatorChecks(t, width, height) {
     await expectState(page, '삭제한 뒤', operatorSnapshot, { ...saved, dialog: isNull, toast: '지우고 저장했어요.', obstacles: named(`${obstacleCount}개, 새 설치물 없음`, got => got.length === obstacleCount && !got.includes('새 설치물')) });
     const stored = (await event()).model.obstacles;
     if (stored.length !== obstacleCount || stored.some(o => o.name === '새 설치물')) throw new Error(`서버의 설치물: ${stored.map(o => o.name).join(', ')}`);
+  });
+
+  if (wide) await t.step(`${name}.obstacle-select`, '02 배치 설치물 고르기: 이름표는 상자 없이 그대로', page, async () => {
+    await page.click('[data-view="overview"]', { what: '공간 전체 보기' });
+    const items = await page.call(() => [...document.querySelectorAll('#editor [data-obstacle]')].map(b => [b.dataset.obstacle, b.textContent.trim()]));
+    const [id, label] = items.at(-1);
+    await page.click(`#editor [data-obstacle="${attr(id)}"]`, { what: `설치물 ${label}` });
+    await expectState(page, `${label} 고름`, operatorSnapshot, { ...saved, selectedObstacle: label, viewMode: 'overview' });
+    await page.waitFor(`${label} 이름표가 상자 없이 보여야 해요`, label => {
+      const tags = [...document.querySelectorAll('#scene-labels .obstacle-label')];
+      if (!tags.some(tag => tag.textContent === label)) return `이름표: ${tags.map(tag => tag.textContent).join(', ') || '없음'}`;
+      const boxed = tags.filter(tag => {
+        const style = getComputedStyle(tag);
+        return tag.className !== 'obstacle-label' || (style.borderStyle !== 'none' && parseFloat(style.borderWidth) > 0) || style.outlineStyle !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.boxShadow !== 'none';
+      });
+      return boxed.length ? `상자가 있는 이름표: ${boxed.map(tag => `${tag.textContent} (${tag.className})`).join(', ')}` : true;
+    }, [label]);
+  });
+
+  if (wide) await t.step(`${name}.conflict`, '동시 수정: 충돌 안내 → 불러오기 전엔 저장 거절 → 불러오면 서버 값, 다시 저장됨', page, async () => {
+    await page.click('[data-action="add-obstacle"]', { what: '+ 설치물 추가' });
+    await expectState(page, '저장 안 한 새 설치물', operatorSnapshot, { message: isNull, selectedObstacle: '새 설치물', status: '저장하지 않은 변경이 있어요' });
+    // Another operator changes the same show meanwhile.
+    const before = await event(), theirs = Number((before.model.stageWidth + 1).toFixed(6));
+    await t.api(`/events/${before.id}`, { method: 'PATCH', body: { expectedRevision: before.revision, model: { ...before.model, stageWidth: theirs }, name: before.name, sessionLabel: before.sessionLabel } });
+    const changed = await event();
+    // The page's save is refused with 409 (expected), then it loads the server version.
+    page.allowRequest(new RegExp(`/api/v1/events/${changed.id}$`), 409);
+    await page.click('#obstacle-form button[type="submit"]', { what: '저장 버튼' });
+    await expectState(page, '충돌 안내', operatorSnapshot, { message: /^다른 운영자가 이 공연을 바꿨어요/, status: '다른 운영자가 바꾼 내용이 있어요' });
+    await page.click('#obstacle-form button[type="submit"]', { what: '저장 버튼 (다시)' });
+    await expectState(page, '불러오기 확인 창', operatorSnapshot, { dialog: '최신 내용을 불러올까요?' });
+    await page.click('#dialog [data-action="close-dialog"]', { what: '확인 창의 취소' });
+    await expectState(page, '취소한 뒤', operatorSnapshot, { dialog: isNull, status: '다른 운영자가 바꾼 내용이 있어요' });
+    const server = await event();
+    if (server.revision !== changed.revision || server.model.obstacles.length !== obstacleCount) throw new Error(`충돌 중에 저장됐어요: 리비전 ${changed.revision} → ${server.revision}, 설치물 ${server.model.obstacles.length}개`);
+    await page.click('#message [data-action="open-conflict"]', { what: '최신 내용 불러오기' });
+    await expectState(page, '불러오기 확인 창', operatorSnapshot, { dialog: '최신 내용을 불러올까요?' });
+    await page.click('#dialog [data-action="confirm-reload"]', { what: '확인 창의 불러오기' });
+    await expectState(page, '최신 내용', operatorSnapshot, { ...saved, dialog: isNull, toast: '최신 내용을 불러왔어요.', obstacles: named(`${obstacleCount}개, 새 설치물 없음`, got => got.length === obstacleCount && !got.includes('새 설치물')) });
+    await page.click('[data-step="space"]', { what: '01 공간 단계' });
+    await page.waitFor(`서버의 무대 폭 ${theirs}이 보여야 해요`, want => Number(document.querySelector('#stage-size-0')?.value) === want || `지금 값 ${document.querySelector('#stage-size-0')?.value}`, [theirs]);
+    await page.click('button[data-nudge-for="stage-size-0"][data-delta="0.1"]', { what: '무대 폭 0.1 올리기' });
+    await page.click('#space-form button[type="submit"]', { what: '저장 버튼' });
+    await expectState(page, '다시 저장', operatorSnapshot, { ...saved, toast: '공간 정보를 저장했어요.' });
+    const stored = (await event()).model.stageWidth, want = Number((theirs + 0.1).toFixed(6));
+    if (stored !== want) throw new Error(`서버의 무대 폭이 ${stored}예요 (기대 ${want}).`);
   });
 
   await t.step(`${name}.publish`, '검수 전 시연으로 2개 좌석 게시', page, async () => {
