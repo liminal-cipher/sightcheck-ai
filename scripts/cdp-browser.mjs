@@ -183,12 +183,11 @@ export class Page {
   }
   request(url, status, reason) {
     if (this.allowedRequests.some(rule => rule.url.test(url) && (rule.status === undefined || rule.status === status))) return;
-    let sameOrigin = false, favicon = false;
-    try { const parsed = new URL(url); sameOrigin = parsed.origin === this.origin; favicon = parsed.pathname === '/favicon.ico'; } catch {}
+    let sameOrigin = false;
+    try { sameOrigin = new URL(url).origin === this.origin; } catch {}
     // Outside requests (web fonts) depend on the network, not on the app.
-    // The browser asks for /favicon.ico by itself when a page names no icon.
-    if (sameOrigin && favicon) this.notes.push(`아이콘 없음 (${reason}): ${url} · 페이지에 <link rel="icon">이 없어서 브라우저가 직접 찾은 요청이에요.`);
-    else if (sameOrigin) this.problems.push(`요청 실패 (${reason}): ${url}`);
+    // A missing icon counts too: every page names /favicon.svg.
+    if (sameOrigin) this.problems.push(`요청 실패 (${reason}): ${url}`);
     else this.notes.push(`외부 요청 실패 (${reason}): ${url}`);
   }
   allowRequest(url, status) { this.allowedRequests.push({ url, status }); }
