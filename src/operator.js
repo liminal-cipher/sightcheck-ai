@@ -369,7 +369,10 @@ function targetPanel() {
   </div><div class="panel-actions">${items.length > 1 ? button('삭제', 'delete-target', 'text muted') : ''}${submit('저장', 'primary grow')}</div></form>`;
 }
 
-function photoDraft() { return state.photos.get(state.event?.id); }
+// A chosen photo belongs to one show, seat and target: one picked for seat A and
+// then cancelled is never offered (or uploaded) for seat B.
+const photoKey = () => state.event ? [state.event.id, currentSeat()?.label, state.targetId].join('\u0000') : '';
+function photoDraft() { return state.photos.get(photoKey()); }
 function currentModelHash() {
   const event = state.event;
   return event?.modelHash || state.hashes.get(event?.id) || (!event?.publication?.stale ? event?.publication?.modelHash : null) || null;
@@ -818,18 +821,18 @@ async function encodePhoto(file) {
   } finally { URL.revokeObjectURL(objectUrl); }
 }
 async function choosePhoto(file) {
-  const eventId = state.event?.id, sequence = ++photoSequence;
-  if (!eventId || !file) return;
-  const previous = state.photos.get(eventId);
-  const show = () => { if (state.event?.id === eventId && $('#photo-preview')) $('#photo-preview').innerHTML = photoPicker(state.photos.get(eventId)); };
-  state.photos.set(eventId, { ...previous, processing: true }); show();
+  const key = photoKey(), sequence = ++photoSequence;
+  if (!key || !file) return;
+  const previous = state.photos.get(key);
+  const show = () => { if (photoKey() === key && $('#photo-preview')) $('#photo-preview').innerHTML = photoPicker(state.photos.get(key)); };
+  state.photos.set(key, { ...previous, processing: true }); show();
   try {
     const encoded = await encodePhoto(file);
     if (sequence !== photoSequence) return;
-    state.photos.set(eventId, { ...encoded, processing: false });
+    state.photos.set(key, { ...encoded, processing: false });
   } catch (error) {
     if (sequence !== photoSequence) return;
-    state.photos.set(eventId, { processing: false, error: error.message });
+    state.photos.set(key, { processing: false, error: error.message });
   } finally { if (sequence === photoSequence) show(); }
 }
 
@@ -918,7 +921,7 @@ async function handleSubmit(event) {
       if (ok) closeDialog();
     } else if (id === 'evidence-form') {
       ensureSaved();
-      const photo = photoDraft();
+      const photo = photoDraft(), key = photoKey();
       if (photo?.processing) throw new Error('사진을 바꾸는 중이에요. 끝난 뒤 올려 주세요.');
       if (!photo?.dataUrl) throw new Error('올릴 사진을 골라 주세요.');
       if (Number.isNaN(new Date(value('photo-captured-at')).getTime())) throw new Error('찍은 날을 확인해 주세요.');
@@ -926,7 +929,7 @@ async function handleSubmit(event) {
       const body = { expectedRevision: state.event.revision, seatLabel, targetId: state.targetId || state.event.model.activeTargetId, photoDataUrl: photo.dataUrl, capturedAt: value('photo-captured-at'), eyeHeightM: 1.2, lens: value('photo-lens').trim(), note: value('photo-note').trim(), sharePhoto: $('#photo-share').checked };
       const ok = await mutation(async () => {
         const result = await api(`/events/${pathId(state.event.id)}/evidence`, { method: 'POST', body });
-        await acceptEvent(result.event); state.photos.delete(state.event.id); state.selectedSeat = seatLabel;
+        await acceptEvent(result.event); state.photos.delete(key); state.selectedSeat = seatLabel;
       }, '사진을 올렸어요. 3D와 비교해 판단해 주세요.');
       if (ok) closeDialog();
     } else if (id.startsWith('review-form-')) {
