@@ -2,7 +2,7 @@ import './tokens.css';
 import './public-viewer.css';
 import {validateModel, getSeats, analyzeSightline} from './model.js';
 import {VenueViewer} from './scene.js';
-import {seatTitle, describeView, photoMeta} from './widget-copy.js';
+import {seatTitle, describeView, photoMeta, pickSeat, seatAfterCompare} from './widget-copy.js';
 
 // Audience widget shown inside a booking site's seat-selection page. The
 // booking site keeps its own seat map and sends `select-seat` messages; the
@@ -18,6 +18,8 @@ let selected = null, comparison = null, comparing = false, showPhoto = false, st
 // Set when the booking map picks a seat this publication does not include.
 // While comparing it only changes the hint, so A (and B) stay on screen.
 let missingSeat = false;
+// The last seat the booking map picked that this publication includes.
+let hostSeat = null;
 const analyses = new Map();
 
 const metric = kind => fetch(`/api/v1/publications/${encodeURIComponent(slug)}/metrics`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind})}).catch(() => {});
@@ -134,7 +136,7 @@ const announceCompare = () => announce('compare-changed', comparing
 app.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (action === 'compare') {comparing = true; comparison = null; announceCompare();}
-  else if (action === 'end-compare') {if (comparison !== null) selected = comparison; comparison = null; comparing = false; missingSeat = false; announceCompare();}
+  else if (action === 'end-compare') {selected = seatAfterCompare({selected, comparison}, hostSeat); comparison = null; comparing = false; missingSeat = false; announceCompare();}
   else if (action === 'photo') showPhoto = true;
   else if (action === 'back-to-3d') showPhoto = false;
   else if (action === 'retry') return location.reload();
@@ -144,11 +146,11 @@ app.addEventListener('click', event => {
 
 function choose(index) {
   if (stopped || !seats[index]) return;
-  showPhoto = false; missingSeat = false;
-  if (comparing && selected !== null) {
-    if (index === selected) return;
-    comparison = index; metric('compare');
-  } else selected = index;
+  showPhoto = false; missingSeat = false; hostSeat = index;
+  const next = pickSeat({selected, comparison, comparing}, index);
+  // Counts each new B once; picking the same B again is not a new comparison.
+  if (next.comparison !== null && next.comparison !== comparison) metric('compare');
+  ({selected, comparison} = next);
   render();
   announce('seat-changed', {seatLabel: seats[index].label});
   if (comparing) announceCompare();
@@ -156,6 +158,8 @@ function choose(index) {
 
 function stop(message) {
   stopped = true;
+  // The booking map drops its A/B marks before it hears the widget is off.
+  if (comparing) {comparing = false; comparison = null; announceCompare();}
   viewer?.destroy();
   $('title').textContent = '시야 미리보기';
   $('scene').hidden = true;

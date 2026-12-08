@@ -16,15 +16,18 @@ else {
     const seats = data.publication.model.seats;
     const sections = [...new Set(seats.map(s => s.section))];
     document.querySelector('#map-title').textContent = sections.length === 1 ? `좌석 선택 · ${sections[0]}` : '좌석 선택';
-    const widget = window.SightCheck.create({container: document.querySelector('#embed'), publicationId: slug, onEvent: event => {
-      if (event.type === 'unavailable') status.textContent = '시야 안내가 멈춘 상태예요. 좌석 선택은 그대로 할 수 있어요.';
-      // While the widget compares two seats, mark both on this map: A is the
-      // remembered seat, B the one picked last (also this page's selection).
-      if (event.type === 'compare-changed') for (const button of grid.querySelectorAll('.seat')) {
-        const letter = button.dataset.label === event.a ? 'A' : button.dataset.label === event.b ? 'B' : '';
+    // While the widget compares two seats, mark both on this map: A is the
+    // remembered seat, B the one picked last (also this page's selection).
+    const markCompare = (a, b) => {
+      for (const button of grid.querySelectorAll('.seat')) {
+        const letter = button.dataset.label === a ? 'A' : button.dataset.label === b ? 'B' : '';
         if (letter) button.dataset.compare = letter; else delete button.dataset.compare;
         button.textContent = letter;
       }
+    };
+    const widget = window.SightCheck.create({container: document.querySelector('#embed'), publicationId: slug, onEvent: event => {
+      if (event.type === 'unavailable') {status.textContent = '시야 안내가 멈춘 상태예요. 좌석 선택은 그대로 할 수 있어요.'; markCompare(null, null);}
+      if (event.type === 'compare-changed') markCompare(event.a, event.b);
     }});
     // Rows in section order, seats left to right, like a booking site's own map.
     const rows = new Map();

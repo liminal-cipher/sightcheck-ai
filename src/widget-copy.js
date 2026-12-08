@@ -1,5 +1,16 @@
-// Audience-facing copy for the seat-view widget (해요체). Pure functions so the
-// wording rules can be tested without a browser.
+// Audience-facing copy for the seat-view widget (해요체), plus its seat-pick
+// rules. Pure functions so both can be tested without a browser.
+
+// A booking-map pick. While comparing, A (selected) stays and the pick
+// becomes B; picking A itself clears B, back to waiting for a B.
+export function pickSeat({selected, comparison, comparing}, index) {
+  if (comparing && selected !== null) return {selected, comparison: index === selected ? null : index};
+  return {selected: index, comparison};
+}
+
+// "비교 끝내기" keeps the booking map's current seat: the last published seat
+// the host picked (a pick without seat data leaves it unchanged).
+export const seatAfterCompare = ({selected, comparison}, hostSeat) => hostSeat ?? comparison ?? selected;
 
 const DIGITS_WITH_FINAL = '013678'; // 영, 일, 삼, 육, 칠, 팔
 
