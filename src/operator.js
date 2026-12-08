@@ -103,12 +103,23 @@ async function api(path, { method = 'GET', body, signal } = {}) {
 }
 
 // ---- form memory: typed values survive re-renders, per show and step ---------
+// Only fields the operator changed are kept (a field showing its rendered value
+// follows the model), and new captures merge into what is kept, so the two tabs
+// of a step do not wipe each other. A form's fields are forgotten once it saves.
 const formRoots = () => ['#editor', '#empty-state'].map(s => $(s)).filter(Boolean);
+const isToggle = input => ['checkbox', 'radio'].includes(input.type);
+const edited = input => isToggle(input) ? input.checked !== input.defaultChecked
+  : input.tagName === 'SELECT' ? [...input.options].some(option => option.selected !== option.defaultSelected)
+    : input.value !== input.defaultValue;
+// The item a form edits, so typing for one obstacle or target never lands in another.
+const formSubject = form => form === 'obstacle-form' ? state.obstacleId : form === 'target-form' ? state.targetId : '';
 function captureForms() {
-  const values = new Map();
+  const values = state.forms.get(formKey())?.values || new Map();
   for (const root of formRoots()) root.querySelectorAll('input[id],select[id],textarea[id]').forEach(input => {
     if (input.type === 'file' || input.type === 'password' || input.readOnly) return;
-    values.set(input.id, ['checkbox', 'radio'].includes(input.type) ? { checked: input.checked } : { value: input.value });
+    if (!edited(input)) { values.delete(input.id); return; }
+    const form = input.form?.id || '';
+    values.set(input.id, { form, subject: formSubject(form), ...(isToggle(input) ? { checked: input.checked } : { value: input.value }) });
   });
   state.forms.set(formKey(), { values });
   if (draft()) draft().selection = { selectedSeat: state.selectedSeat, targetId: state.targetId, obstacleId: state.obstacleId };
@@ -120,6 +131,7 @@ function restoreForms() {
   remembered.values.forEach((value, id) => {
     const input = document.getElementById(id);
     if (!input || !roots.some(root => root.contains(input))) return;
+    if ((input.form?.id || '') !== value.form || formSubject(value.form) !== value.subject) return;
     if (value.checked !== undefined) input.checked = value.checked;
     else if (input.tagName !== 'SELECT' || [...input.options].some(option => option.value === value.value)) input.value = value.value;
   });
@@ -127,6 +139,10 @@ function restoreForms() {
 function forgetFields(prefix) {
   const remembered = state.forms.get(formKey());
   if (remembered) for (const id of remembered.values.keys()) if (id.startsWith(prefix)) remembered.values.delete(id);
+}
+function forgetForm(form) {
+  const remembered = state.forms.get(formKey());
+  if (remembered) for (const [id, value] of remembered.values) if (value.form === form) remembered.values.delete(id);
 }
 function toast(message) {
   $('#toast').textContent = message; $('#toast').hidden = false;
@@ -292,6 +308,7 @@ function layoutTabs(m) { return tabs('layout', [['obstacles', `설치물 ${obsta
 function obstaclePanel() {
   const m = draft().model, items = obstacles(m);
   const obstacle = items.find(item => item.id === state.obstacleId) || items[0];
+  if (state.obstacleId && obstacle?.id !== state.obstacleId) draft().pending.delete('obstacle-form');
   state.obstacleId = obstacle?.id || '';
   const list = `<div class="list">${items.map(item => `<button type="button" class="list-row" data-obstacle="${escape(item.id)}" aria-pressed="${item.id === state.obstacleId}">${escape(item.name)}</button>`).join('')}</div><div>${button('+ 설치물 추가', 'add-obstacle', 'text')}</div>`;
   if (!obstacle) return `<div class="panel"><div class="panel-body">${layoutTabs(m)}<p class="muted">아직 설치물이 없어요. 난간·카메라·스피커처럼 시야를 가릴 수 있는 것을 더해 주세요.</p>${list}</div></div>`;
@@ -304,6 +321,7 @@ function obstaclePanel() {
 function targetPanel() {
   const m = draft().model, items = targets(m);
   const target = items.find(item => item.id === state.targetId) || items[0];
+  if (state.targetId && target.id !== state.targetId) draft().pending.delete('target-form');
   state.targetId = target.id;
   const isDefault = m.activeTargetId === target.id || !m.activeTargetId;
   return `<form class="panel" id="target-form"><div class="panel-body">${layoutTabs(m)}
@@ -787,21 +805,21 @@ async function handleSubmit(event) {
       const m = model3(draft().model), [width, depth, floor] = readVector('stage-size');
       m.venueType = radioValue('venue-type') || m.venueType; m.stageWidth = width; m.stageDepth = depth; m.stageHeight = floor;
       applyModel(m, id); draft().name = value('event-name').trim(); draft().sessionLabel = value('event-session').trim();
-      await mutation(saveDraft, '공간 정보를 저장했어요.');
+      await mutation(async () => { await saveDraft(); forgetForm(id); }, '공간 정보를 저장했어요.');
     } else if (id === 'floor-form') {
       const labels = selection('floor');
       if (!labels.size) throw new Error('바닥 높이를 바꿀 좌석을 먼저 골라 주세요.');
       const height = number('seat-floor'), m = model3(draft().model);
       m.seats = m.seats.map(seat => labels.has(seat.label) ? { ...seat, floor: height } : seat);
       applyModel(m, id); forgetFields('seat-floor');
-      await mutation(saveDraft, `${labels.size}석의 바닥 높이를 저장했어요.`);
+      await mutation(async () => { await saveDraft(); forgetForm(id); }, `${labels.size}석의 바닥 높이를 저장했어요.`);
     } else if (id === 'obstacle-form') {
       const m = model3(draft().model), previous = m.obstacles.find(o => o.id === state.obstacleId);
       if (!previous) throw new Error('고친 설치물을 찾지 못했어요. 다시 골라 주세요.');
       const item = { ...previous, name: value('obstacle-name').trim(), size: readVector('obstacle-size'), position: readVector('obstacle-position') };
       m.obstacles = m.obstacles.map(o => o.id === previous.id ? item : o);
       applyModel(m, id);
-      await mutation(saveDraft, '설치물을 저장했어요.');
+      await mutation(async () => { await saveDraft(); forgetForm(id); }, '설치물을 저장했어요.');
     } else if (id === 'target-form') {
       const m = model3(draft().model), previous = m.targets.find(t => t.id === state.targetId);
       if (!previous) throw new Error('고친 관람대상을 찾지 못했어요. 다시 골라 주세요.');
@@ -809,7 +827,7 @@ async function handleSubmit(event) {
       m.targets = m.targets.map(t => t.id === previous.id ? item : t);
       if ($('#target-default').checked) m.activeTargetId = item.id;
       applyModel(m, id);
-      await mutation(saveDraft, '관람대상을 저장했어요.');
+      await mutation(async () => { await saveDraft(); forgetForm(id); }, '관람대상을 저장했어요.');
     } else if (id === 'import-form') {
       const file = $('#model-file').files[0], text = value('model-json').trim();
       if (!file && !text) throw new Error('모델 파일을 고르거나 내용을 붙여 넣어 주세요.');
@@ -838,7 +856,7 @@ async function handleSubmit(event) {
       const evidenceId = id.slice('review-form-'.length), status = event.submitter?.value;
       if (!['matched', 'mismatch'].includes(status)) throw new Error('‘사진과 일치’나 ‘차이 있음’ 중 하나를 눌러 주세요.');
       const body = { expectedRevision: state.event.revision, evidenceId, status, note: value(`review-note-${evidenceId}`).trim() };
-      await mutation(async () => { const result = await api(`/events/${pathId(state.event.id)}/reviews`, { method: 'POST', body }); await acceptEvent(result.event); }, status === 'matched' ? '일치로 기록했어요.' : '차이를 기록했어요. 배치를 고친 뒤 다시 대조해 주세요.');
+      await mutation(async () => { const result = await api(`/events/${pathId(state.event.id)}/reviews`, { method: 'POST', body }); await acceptEvent(result.event); forgetForm(id); }, status === 'matched' ? '일치로 기록했어요.' : '차이를 기록했어요. 배치를 고친 뒤 다시 대조해 주세요.');
     } else if (id === 'publish-form') {
       ensureSaved();
       if (!state.event.sessionLabel?.trim() || state.event.sessionLabel === NO_SESSION) throw new Error('공간 단계에서 적용 회차를 먼저 적고 저장해 주세요.');
@@ -856,7 +874,8 @@ async function handleSubmit(event) {
         const publication = { ...(result.publication || result.event.publication) };
         publication.seatLabels ??= seatLabels;
         await acceptEvent({ ...result.event, publication });
-        state.republish = false;
+        // The rights box is a fresh confirmation for every publication.
+        state.republish = false; forgetFields('publication-rights');
       }, mode === 'demo' ? '검수 전 시연으로 게시했어요.' : '대조한 좌석을 게시했어요.');
     }
   } catch (error) { captureForms(); notify(error.message, 'error', '입력은 그대로 있어요'); renderChrome(); }
@@ -877,9 +896,10 @@ async function handleClick(event) {
       renderEditor({ capture: false }); if (state.step === 'publish') await Promise.all([loadStats(), loadPublishedSeats()]); return;
     }
     if (el.dataset.tab) {
-      captureForms(); const [group, id] = el.dataset.tab.split(':'); state.tab[group] = id;
-      if (group === 'layout' && draft().pending.has('target-form')) { draft().pending.delete('target-form'); forgetFields('target-'); }
-      renderEditor({ capture: false }); return;
+      // Typing in the other tab stays remembered (and unsaved), like a step switch.
+      const [group, id] = el.dataset.tab.split(':');
+      if (state.tab[group] !== id) { captureForms(); state.tab[group] = id; renderEditor({ capture: false }); }
+      return;
     }
     if (el.dataset.view) { state.view.mode = el.dataset.view; renderViews(); return; }
     if (el.dataset.eventId) { if (el.dataset.eventId !== state.event?.id) await loadProject(state.project.id, el.dataset.eventId); else { state.menu = null; renderMenu(); } return; }
@@ -955,7 +975,7 @@ async function handleClick(event) {
       }
       applyModel(m); await mutation(saveDraft, '지우고 저장했어요.');
     } else if (action === 'republish') {
-      state.republish = true;
+      state.republish = true; forgetFields('publication-rights');
       if (!selection('publish').size) for (const label of livePublication()?.seatLabels || []) selection('publish').add(label);
       renderEditor();
     } else if (action === 'cancel-republish') { state.republish = false; renderEditor(); }
@@ -966,6 +986,7 @@ async function handleClick(event) {
     } else if (action === 'confirm-unpublish') await mutation(async () => {
       closeDialog();
       const result = await api(`/events/${pathId(state.event.id)}/unpublish`, { method: 'POST', body: { expectedRevision: state.event.revision } }); await acceptEvent(result.event);
+      forgetFields('publication-rights');
     }, '게시를 멈췄어요.');
     else if (action === 'logout') await mutation(async () => {
       await api('/auth', { method: 'DELETE' });
