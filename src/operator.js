@@ -465,7 +465,7 @@ function renderViews() {
       preview.onRender = placeLabels;
     }
     if (key !== previewKey) { preview.rebuild(d.model, 'theatre'); previewKey = key; }
-    preview.setView(state.view);
+    preview.setView({ ...state.view, highlightObstacle: step === 'layout' && state.tab.layout === 'obstacles' ? state.obstacleId : '' });
     const result = Model.analyzeSightline(d.model, seat, 'theatre', 1.2, state.targetId);
     $('#result-chip').hidden = state.view.mode !== 'seat' || preview.unavailable;
     $('#result-chip').textContent = `${result.visible}%가 보여요`;
@@ -483,7 +483,7 @@ function placeLabels() {
   let html = '';
   for (const item of obstacles(d.model)) {
     const p = preview.project([item.position[0], item.position[1] + item.size[1] / 2, item.position[2]]);
-    if (inside(p)) html += `<span class="obstacle-label${state.step === 'layout' && state.tab.layout === 'obstacles' && item.id === state.obstacleId ? ' is-selected' : ''}" style="left:${p.x}px;top:${p.y}px">${escape(item.name)}</span>`;
+    if (inside(p)) html += `<span class="obstacle-label" style="left:${p.x}px;top:${p.y}px">${escape(item.name)}</span>`;
   }
   if (state.step === 'space' && state.view.mode === 'overview') {
     const m = d.model, h = m.stageHeight ?? .6, a = preview.project([-m.stageWidth / 2, h, .4]), b = preview.project([m.stageWidth / 2, h, .4]);

@@ -1,9 +1,15 @@
 import * as THREE from 'three';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { getSeats, getObstacles, eyePosition, analyzeSightline, getTarget, targetQuaternion } from './model.js';
 
 // Neutral grays follow the 3D placeholders in the Figma file; red (color/accent)
 // marks only the selected seat, teal (color/seat-compared) the compared one.
-const color = { seat: '#5c5c5e', selected: '#b0122c', compared: '#0e6b75', wood: '#55403a', dark: '#171820', rail: '#343b47', backdrop: '#2a2a2d' };
+// The obstacle picked in the operator's 02 배치 step gets a white
+// (color/on-overlay) outline, as in Figma frame "02 배치".
+const color = { seat: '#5c5c5e', selected: '#b0122c', compared: '#0e6b75', wood: '#55403a', dark: '#171820', rail: '#343b47', backdrop: '#2a2a2d', outline: '#ffffff' };
+const OUTLINE_PX = 1.5;
 
 // Frees everything a subtree holds on the GPU. InstancedMesh keeps its own
 // instance buffers, which only its dispose() releases.
@@ -96,8 +102,9 @@ export class VenueViewer {
     this.model = model; this.view.layout = layout; this.seats = getSeats(model);
     if (this.unavailable) return;
     if (this.root) { this.scene.remove(this.root); disposeTree(this.root); }
+    this.outline = null; this.obstacleMeshes = new Map();
     const root = this.root = new THREE.Group(); this.scene.add(root);
-    if (model.schemaVersion===3) {this.rebuildVenue(root,model,layout);return;}
+    if (model.schemaVersion===3) {this.rebuildVenue(root,model,layout);this.updateHighlight();return;}
     root.add(new THREE.HemisphereLight('#f5eee3', '#303347', 2.2));
     const frontLight = new THREE.DirectionalLight('#ffdfbe', 3.5); frontLight.position.set(-5, 7, 4); root.add(frontLight);
     const stageLight = new THREE.PointLight('#d1efa3', 65, 14, 2); stageLight.position.set(0, 4.8, 0.6); root.add(stageLight);
@@ -155,13 +162,14 @@ export class VenueViewer {
     this.mannequin(stage, [-1.3, stageHeight+0.02, -1], this.material('#d2c0a7'));
     this.mannequin(stage, [1.2, stageHeight+0.02, -1.45], this.material('#9ca5b4'));
     for (const obstacle of getObstacles(model, layout)) {
-      this.box(root, obstacle.size, obstacle.position, this.material(obstacle.id === 'rail' ? color.rail : '#363d45', {metalness: 0.35, roughness: 0.4}));
+      this.obstacleMeshes.set(obstacle.id, this.box(root, obstacle.size, obstacle.position, this.material(obstacle.id === 'rail' ? color.rail : '#363d45', {metalness: 0.35, roughness: 0.4})));
       if (obstacle.id === 'tower') {
         this.box(root, [0.95, 0.15, 0.85], [obstacle.position[0], 3.2, obstacle.position[2]], metal);
       }
     }
     this.createSeats(root);
     this.overlay = new THREE.Group(); root.add(this.overlay);
+    this.updateHighlight();
     this.schedule();
   }
 
@@ -193,6 +201,7 @@ export class VenueViewer {
     }
     for(const obstacle of getObstacles(model,layout)) {
       const mesh=this.box(root,obstacle.size,obstacle.position,this.material('#141414',{roughness:.7}));mesh.quaternion.copy(targetQuaternion({rotation:obstacle.rotation || [0,0,0]}));
+      this.obstacleMeshes.set(obstacle.id,mesh);
     }
     this.createSeats(root);this.overlay=new THREE.Group();root.add(this.overlay);this.schedule();
   }
@@ -234,13 +243,35 @@ export class VenueViewer {
 
   setView(view) {
     const changed = view.selected !== this.view.selected || view.mode !== this.view.mode || view.comparison !== this.view.comparison || view.targetId !== this.view.targetId;
+    const highlight = (view.highlightObstacle ?? this.view.highlightObstacle) !== this.view.highlightObstacle;
     this.view = {...this.view, ...view};
     if (changed) {this.yaw = 0; this.pitch = 0;}
     if (!this.unavailable && this.seatInstances) for (const mesh of this.seatInstances) {
       for (const seat of this.seats) mesh.setColorAt(seat.id, new THREE.Color(seat.id === view.selected ? color.selected : seat.id === view.comparison ? color.compared : color.seat));
       mesh.instanceColor.needsUpdate = true;
     }
+    if (highlight) this.updateHighlight();
     this.updateOverlay(); this.schedule();
+  }
+
+  // Outlines the obstacle named by view.highlightObstacle (operator only; the
+  // widget never sets it). Drawing only: the sight-line math reads the model.
+  // WebGL draws plain lines 1 px wide at most, so the outline uses the
+  // screen-space LineSegments2 / LineMaterial addon for a 1.5 px stroke.
+  updateHighlight() {
+    if (this.outline) {
+      this.outline.parent?.remove(this.outline);
+      this.outline.geometry.dispose(); this.outline.material.dispose(); this.outline = null;
+    }
+    const mesh = this.view.highlightObstacle ? this.obstacleMeshes?.get(this.view.highlightObstacle) : null;
+    if (!mesh || this.unavailable) return;
+    const edges = new THREE.EdgesGeometry(mesh.geometry);
+    const geometry = new LineSegmentsGeometry().fromEdgesGeometry(edges); edges.dispose();
+    // Drawn over everything so the picked obstacle stays findable behind seats.
+    const material = new LineMaterial({color: color.outline, linewidth: OUTLINE_PX, worldUnits: false, depthTest: false, transparent: true, toneMapped: false});
+    this.outline = new LineSegments2(geometry, material);
+    this.outline.renderOrder = 20; this.outline.name = 'obstacle-outline';
+    mesh.add(this.outline);
   }
 
   resetDirection() {this.yaw = 0; this.pitch = 0; this.schedule();}
@@ -285,6 +316,7 @@ export class VenueViewer {
       this.renderer.setSize(width, height); this.renderWidth = width; this.renderHeight = height;
     }
     const compare = this.view.comparison != null && this.view.mode !== 'overview';
+    this.outline?.material.resolution.set(width, height);
     this.renderer.setScissorTest(compare);
     this.overlay.visible = this.view.overlay;
     if (compare) {
@@ -342,7 +374,7 @@ export class VenueViewer {
   destroy() {
     if (this.destroyed) return;
     this.destroyed=true;this.resizeObserver?.disconnect();
-    disposeTree(this.scene);
+    disposeTree(this.scene); this.outline = null;
     this.renderer?.dispose();this.renderer?.forceContextLoss();this.canvas?.remove();
   }
 }
