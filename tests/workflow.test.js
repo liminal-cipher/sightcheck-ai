@@ -160,3 +160,30 @@ test('login and metrics accept only small bodies; model routes keep the 3MB limi
     const large=await post(local.base,'/api/v1/convert',{pad:'x'.repeat(3*1024*1024)});assert.equal(large.status,413);assert.match((await large.json()).error,/3MB/);
   }finally{await local.close();await guarded.close();}
 });
+test('errors expose only validation messages, never paths or runtime details',async t=>{
+  const {dir,repository,event}=await fixture(),{base,close}=await listen(createApiHandler({repository}));
+  const logged=t.mock.method(console,'error',()=>{});
+  const post=(route,value)=>fetch(`${base}${route}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
+  try {
+    const plan={inputType:'rectified_plan',rightsConfirmed:true,positionsReviewed:true,measurementsReviewed:true,image:{width:1000,height:800},calibration:{stageLeft:[300,100],stageRight:[700,100],stageWidthM:10,audienceSide:1}};
+    let response=await post('/api/v1/convert',{...plan,seats:[null]}),data=await response.json();
+    assert.equal(response.status,422);assert.equal(data.field,'seats[0]');assert.doesNotMatch(data.error,/null|undefined|Cannot/);
+    response=await post('/api/v1/sightline',{model:{schemaVersion:1},seatLabel:'C3'});data=await response.json();
+    assert.equal(response.status,422);assert.equal(data.code,'INVALID_INPUT');assert.match(data.error,/seatSpacing 값은/);
+    response=await post('/api/v1/projects',{name:'잘못된 모델',model:{schemaVersion:3,name:'잘못된 모델',venueType:'theatre',seats:[null]}});data=await response.json();
+    assert.equal(response.status,422);assert.match(data.error,/좌석 이름/);
+    const photo=await readFile(new URL('../public/engine-plan.png',import.meta.url));
+    const added=await repository.addEvidence(event.id,{expectedRevision:1,seatLabel:'C3',photoDataUrl:`data:image/png;base64,${photo.toString('base64')}`,capturedAt:'2026-10-01',eyeHeightM:1.2,lens:'테스트',note:'경로 노출 검증용 합성 이미지',sharePhoto:true});
+    await rm(path.join(dir,'assets',`${added.evidence.assetId}.png`));
+    response=await fetch(`${base}/api/v1/assets/${added.evidence.assetId}`);data=await response.json();
+    assert.equal(response.status,404);assert.equal(data.code,'NOT_FOUND');assert.ok(!JSON.stringify(data).includes(path.basename(dir)));
+    const broken=await listen(createApiHandler({repository:{listProjects:async()=>{throw Object.assign(new Error(`EACCES: permission denied, open '${dir}'`),{code:'EACCES'});},getProject:async()=>{throw new TypeError('Cannot read properties of undefined')}}}));
+    try {
+      response=await fetch(`${broken.base}/api/v1/projects`);data=await response.json();
+      assert.equal(response.status,500);assert.equal(data.code,'STORAGE_ERROR');assert.ok(!JSON.stringify(data).includes(path.basename(dir)));
+      response=await fetch(`${broken.base}/api/v1/projects/${event.projectId}`);data=await response.json();
+      assert.equal(response.status,500);assert.equal(data.code,'SERVER_ERROR');assert.doesNotMatch(data.error,/Cannot/);
+    }finally{await broken.close();}
+    assert.ok(logged.mock.callCount()>=3);
+  }finally{await close();}
+});

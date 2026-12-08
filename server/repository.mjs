@@ -7,6 +7,9 @@ export class ServiceError extends Error {
   constructor(message,status=422,code='INVALID_INPUT') {super(message);this.status=status;this.code=code;}
 }
 const fail = (message,status,code) => {throw new ServiceError(message,status,code);};
+// src/model.js reports an invalid model with a plain Error; runtime failures are TypeError etc. or carry a system code.
+export const modelError = error => Object.getPrototypeOf(error)===Error.prototype && !('code' in error) ? new ServiceError(error.message) : error;
+const venueModel = input => {try {return toVenueModel(input);} catch(error) {throw modelError(error);}};
 const text = (value,name,max=100) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) fail(`${name}을(를) 1~${max}자로 입력하세요.`);
   return value.trim();
@@ -65,7 +68,7 @@ export class Repository {
   getProject(id) {return this.inspect(s=>({project:this.project(s,id)}));}
   createProject(input) {return this.transact(s=> {
     if(s.projects.length>=100) fail('시제품 저장소의 프로젝트 한도는 100개입니다.');
-    const baseModel=toVenueModel(input.model || DEFAULT_MODEL),name=text(input.name,'공간 이름',40);baseModel.name=name;
+    const baseModel=venueModel(input.model || DEFAULT_MODEL),name=text(input.name,'공간 이름',40);baseModel.name=name;
     const project={id:randomUUID(),name,baseModel,events:[],createdAt:now(),updatedAt:now()};s.projects.push(project);return {project};
   });}
   createEvent(projectId,input) {return this.transact(s=> {
@@ -79,7 +82,7 @@ export class Repository {
   });}
   updateEvent(id,input) {return this.transact(s=> {
     const {project,event}=this.event(s,id);checkRevision(event,input.expectedRevision);
-    if(input.model) {event.model=toVenueModel(input.model);event.model.version=event.revision+1;}
+    if(input.model) {event.model=venueModel(input.model);event.model.version=event.revision+1;}
     if(input.name!==undefined) event.name=text(input.name,'공연 이름',80);
     if(input.sessionLabel!==undefined) event.sessionLabel=text(input.sessionLabel,'적용 회차',120);
     if(input.seatMapping!==undefined) {

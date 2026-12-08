@@ -1,8 +1,8 @@
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {randomBytes,createHash,timingSafeEqual} from 'node:crypto';
-import {convertPlan,calculateSeat} from '../src/conversion.js';
-import {Repository,ServiceError} from './repository.mjs';
+import {convertPlan,calculateSeat,InputError} from '../src/conversion.js';
+import {Repository,ServiceError,modelError} from './repository.mjs';
 
 const isLoopback=value=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(value);
 const equal=(a,b)=>timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
@@ -15,6 +15,15 @@ async function body(req,limit=3*1024*1024) {
   let bytes=0;const chunks=[];
   for await(const chunk of req) {bytes+=chunk.length;if(bytes>limit) throw tooLarge();chunks.push(chunk);}
   try {const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!input || Array.isArray(input) || typeof input!=='object') throw new Error();return input;} catch {throw new ServiceError('JSON을 읽지 못했습니다.',400);}
+}
+function convert(input) {
+  // convertPlan reads seat fields directly, so a null seat would surface as a TypeError.
+  if(Array.isArray(input.seats)) input.seats.forEach((seat,i)=>{if(!seat || typeof seat!=='object') throw new InputError(`seats[${i}]: 좌석 정보가 필요합니다.`,`seats[${i}]`);});
+  try {return convertPlan(input);} catch(error) {throw modelError(error);}
+}
+function sightline(input) {try {return calculateSeat(input);} catch(error) {throw modelError(error);}}
+async function readAsset(asset) {
+  try {return await readFile(asset.path);} catch(error) {if(error.code!=='ENOENT') throw error;console.error(error);throw new ServiceError('사진을 찾을 수 없습니다.',404,'NOT_FOUND');}
 }
 export function createApiHandler({repository=new Repository(process.env.SIGHTCHECK_DATA_DIR || path.resolve('data')),adminToken=process.env.SIGHTCHECK_ADMIN_TOKEN || '',failureDelayMs=1000}={}) {
   const sessions=new Map();let pendingFailures=0;
@@ -58,7 +67,7 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
       }
       if(!isPublic&&!authenticated&&adminToken&&bearer) await rejectToken();
       if(!isPublic&&!authenticated) throw new ServiceError(adminToken?'운영자 로그인이 필요합니다.':'로컬 모드는 이 PC에서만 사용할 수 있습니다.',adminToken?401:403,'AUTH_REQUIRED');
-      if(pathname==='/api/v1/convert'||pathname==='/api/v1/sightline') {if(req.method!=='POST') throw new ServiceError('POST 요청이 필요합니다.',405);const input=await body(req);send(200,pathname.endsWith('/convert')?convertPlan(input):calculateSeat(input));return true;}
+      if(pathname==='/api/v1/convert'||pathname==='/api/v1/sightline') {if(req.method!=='POST') throw new ServiceError('POST 요청이 필요합니다.',405);const input=await body(req);send(200,pathname.endsWith('/convert')?convert(input):sightline(input));return true;}
       if(pathname==='/api/v1/projects') {if(req.method==='GET')send(200,await repository.listProjects());else if(req.method==='POST')send(201,await repository.createProject(await body(req)));else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;}
       let match=pathname.match(/^\/api\/v1\/projects\/([a-f0-9-]+)(\/events)?$/);
       if(match) {if(!match[2]&&req.method==='GET')send(200,await repository.getProject(match[1]));else if(match[2]&&req.method==='POST')send(201,await repository.createEvent(match[1],await body(req)));else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;}
@@ -74,15 +83,18 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
       if(match) {
         if(!match[2]&&req.method==='GET')send(200,await repository.publication(match[1]));
         else if(match[2]==='metrics'&&req.method==='POST')send(200,await repository.metric(match[1],await body(req,SMALL_BODY)));
-        else if(match[3]&&req.method==='GET') {const asset=await repository.asset(match[3],match[1]),data=await readFile(asset.path);res.writeHead(200,{'Content-Type':asset.mime,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);}
+        else if(match[3]&&req.method==='GET') {const asset=await repository.asset(match[3],match[1]),data=await readAsset(asset);res.writeHead(200,{'Content-Type':asset.mime,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);}
         else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;
       }
       match=pathname.match(/^\/api\/v1\/assets\/([a-f0-9-]+)$/);
-      if(match&&req.method==='GET') {const asset=await repository.asset(match[1]),data=await readFile(asset.path);res.writeHead(200,{'Content-Type':asset.mime,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);return true;}
+      if(match&&req.method==='GET') {const asset=await repository.asset(match[1]),data=await readAsset(asset);res.writeHead(200,{'Content-Type':asset.mime,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);return true;}
       throw new ServiceError('API를 찾을 수 없습니다.',404);
     } catch(error) {
-      const status=error.status||(error.code==='ENOENT'?404:error instanceof TypeError?422:error.code?500:422);
-      send(status,{error:status>=500?'저장소 처리에 실패했습니다. 서버 로그와 저장 경로를 확인하세요.':error.message,code:error.code||'INVALID_INPUT',field:error.field||undefined});
+      // Only the project's own errors carry text meant for users; anything else may hold paths or internals.
+      if(error instanceof ServiceError||error instanceof InputError) {send(error.status||422,{error:error.message,code:error.code||'INVALID_INPUT',field:error.field||undefined});return true;}
+      console.error(error);
+      const storage=typeof error?.code==='string'&&/^E[A-Z]+$/.test(error.code);
+      send(500,{error:storage?'저장소 처리에 실패했습니다. 서버 로그와 저장 경로를 확인하세요.':'서버에서 요청을 처리하지 못했습니다. 서버 로그를 확인하세요.',code:storage?'STORAGE_ERROR':'SERVER_ERROR'});
     }
     return true;
   };
