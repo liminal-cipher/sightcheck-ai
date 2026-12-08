@@ -16,10 +16,10 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
   const sessions=new Map(),attempts=new Map();
   if(adminToken && adminToken.length<24) throw new Error('SIGHTCHECK_ADMIN_TOKEN은 24자 이상이어야 합니다.');
   return async function api(req,res) {
-    const pathname=new URL(req.url,'http://localhost').pathname;
-    if(!pathname.startsWith('/api/')) return false;
     const send=(status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers});res.end(JSON.stringify(data));};
     try {
+      let pathname;try {pathname=new URL(req.url,'http://localhost').pathname;} catch {throw new ServiceError('요청 주소를 읽지 못했습니다.',400);}
+      if(!pathname.startsWith('/api/')) return false;
       if(pathname==='/api/health' && req.method==='GET') {send(200,{ok:true,engineVersion:'0.3.0',storage:'filesystem',maxSeats:300,maxVenueSeats:5000,authMode:adminToken?'token':'local'});return true;}
       const isPublic=/^\/api\/v1\/publications\/[a-f0-9-]+(?:\/assets\/[a-f0-9-]+|\/metrics)?$/.test(pathname);
       const host=new URL(`http://${req.headers.host || 'invalid'}`).hostname;

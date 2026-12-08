@@ -4,6 +4,7 @@ import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import {Repository} from '../server/repository.mjs';
 import {calculateSeat} from '../src/conversion.js';
 import {createApiHandler} from '../server/api.mjs';
@@ -12,6 +13,8 @@ const created=[];
 async function tempDir(){const dir=await mkdtemp(path.join(os.tmpdir(),'sightcheck-test-'));created.push(dir);return dir;}
 after(()=>Promise.all(created.map(dir=>rm(dir,{recursive:true,force:true}))));
 async function fixture(){const dir=await tempDir();const repository=new Repository(dir);const {project}=await repository.createProject({name:'검증용 가상 홀'});const {event}=await repository.createEvent(project.id,{name:'가상 공연'});return {dir,repository,project,event};}
+async function listen(api){const server=http.createServer((req,res)=>api(req,res));await new Promise(r=>server.listen(0,'127.0.0.1',r));return {server,base:`http://127.0.0.1:${server.address().port}`,close:()=>new Promise(r=>server.close(r))};}
+function raw(server,request){return new Promise((resolve,reject)=>{const socket=net.connect(server.address().port,'127.0.0.1',()=>socket.end(request));let data='';socket.on('data',d=>data+=d).on('end',()=>resolve(data)).on('error',reject);});}
 const demoInput=e=>({expectedRevision:e.revision,mode:'demo',seatLabels:['C3','D3'],rightsConfirmed:true,reviewer:'테스트 담당',allowedOrigins:[]});
 
 test('storage survives a new repository instance; cloned events are independent',async()=>{
@@ -111,4 +114,12 @@ test('HTTP operator authentication, cookie attributes, origin guard, public read
     const p=await repository.publish(event.id,demoInput(saved));assert.equal((await fetch(`${base}/api/v1/publications/${p.publication.slug}`)).status,200);
     assert.equal((await fetch(`${base}/api/v1/assets/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`)).status,401);
   }finally{await new Promise(r=>server.close(r));}
+});
+test('malformed request URLs get 400 and the server keeps answering',async()=>{
+  const {repository}=await fixture(),{server,base,close}=await listen(createApiHandler({repository}));
+  try {
+    const answer=await raw(server,'GET //[ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n');
+    assert.match(answer,/^HTTP\/1\.1 400 /);assert.match(answer,/"code":"INVALID_INPUT"/);
+    assert.equal((await fetch(`${base}/api/health`)).status,200);
+  }finally{await close();}
 });
