@@ -9,6 +9,8 @@ p, h1, h2 { margin: 0; }
 [hidden] { display: none !important; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 :focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+/* The photo picker's file input is hidden; its visible label shows the focus. */
+.visually-hidden:focus-visible + .file-box label.button { outline: 2px solid var(--color-text); outline-offset: 2px; }
 
 .studio { display: flex; flex-direction: column; height: 100vh; min-height: 560px; }
 
