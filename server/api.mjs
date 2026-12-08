@@ -99,6 +99,7 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
     return true;
   };
 }
-const defaultRepository=new Repository(process.env.SIGHTCHECK_DATA_DIR || path.resolve('data'));
+export const dataDirectory=path.resolve(process.env.SIGHTCHECK_DATA_DIR || 'data');
+const defaultRepository=new Repository(dataDirectory);
 export const handleApi=createApiHandler({repository:defaultRepository});
 export async function publicationPolicy(slug) {return (await defaultRepository.publication(slug)).publication.allowedOrigins;}
