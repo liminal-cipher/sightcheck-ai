@@ -66,19 +66,28 @@ p, h1, h2 { margin: 0; }
 /* Seat map */
 .seat-map { flex: 1 1 0; min-height: 170px; display: flex; flex-direction: column; overflow: auto; padding: 16px 20px; border: 1px solid var(--color-border); }
 .seat-map-inner { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0 auto; width: 100%; }
-.step-publish .seat-map-inner { margin: auto; }
+/* 04 게시 has no 3D view: its map (38:370, 38:453) is roomier and centered. */
+.step-publish .seat-map { padding: 24px 20px; }
+.step-publish .seat-map-inner { margin: auto; gap: 20px; }
 .seat-map-caption { font: var(--type-body-small); color: var(--color-text-muted); }
 .seat-tools { display: flex; gap: 20px; }
 .seat-area { display: flex; flex-direction: column; align-items: center; gap: 20px; width: 100%; max-width: 600px; }
 .stage-bar { align-self: stretch; padding: 4px 0; background: var(--color-surface-2); color: var(--color-text-muted); font: var(--type-label); letter-spacing: var(--tracking-label); text-align: center; }
 .seat-rows { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.seat-row { display: flex; gap: 6px; }
+.seat-row { position: relative; display: flex; gap: 6px; }
+/* Whole rows picked for a floor-height change get one box (41:183): 2 px
+   stroke, 2 px clear of the seats. Stacked rows of the same width drop the
+   edges they share, so adjacent rows read as a single box. */
+.seat-row[data-band]::before { content: ''; position: absolute; inset: -4px; border: 2px solid var(--color-text); pointer-events: none; }
+.seat-row[data-band="start"]::before { border-bottom: 0; }
+.seat-row[data-band="mid"]::before { border-top: 0; border-bottom: 0; }
+.seat-row[data-band="end"]::before { border-top: 0; }
 .seat-row.section-start { margin-top: 12px; }
 .seat { position: relative; width: 18px; height: 14px; padding: 0; border: 0; background: var(--color-border); cursor: pointer; }
 .seat.matched { background: var(--color-success); }
 .seat.mismatch { background: var(--color-warning); }
 .seat[data-current] { background: var(--color-accent); }
-.seat[data-marked] { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.seat[data-marked] { outline: 2px solid var(--color-text); outline-offset: 0; }
 .seat[data-seat-mode="published"] { cursor: default; }
 .seat:not([data-current]):not(.matched):not(.mismatch):hover { background: #c4c4c4; }
 /* CSS tooltip: shows at once, unlike the native title popup. */

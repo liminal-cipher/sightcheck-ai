@@ -483,14 +483,18 @@ function seatMapView() {
   }
   const marked = mode === 'floor' ? selection('floor') : mode === 'publish' ? selection('publish') : mode === 'published' ? new Set(livePublication().seatLabels || []) : new Set();
   const withStatus = ['review', 'publish', 'published'].includes(mode);
-  let section = null;
-  const rows = seatRows().map(row => {
-    const start = section !== null && row[0].section !== section; section = row[0].section;
-    return `<div class="seat-row${start ? ' section-start' : ''}">${row.map(seat => {
-      const title = seatTitle(seat), current = (mode === 'preview' || mode === 'review') && seat.label === state.selectedSeat, isMarked = marked.has(seat.label);
-      return `<button type="button" class="seat ${withStatus ? seatReviewStatus(seat.label) : ''}" data-seat="${escape(seat.label)}" data-seat-mode="${mode}" ${current ? 'data-current' : ''} ${isMarked ? 'data-marked' : ''} aria-pressed="${current || isMarked}" data-tip="${escape(title)}" aria-label="${escape(title)}"></button>`;
-    }).join('')}</div>`;
-  }).join('');
+  const showCurrent = mode === 'review' || mode === 'preview';
+  const list = seatRows();
+  const starts = list.map((row, i) => i > 0 && row[0].section !== list[i - 1][0].section);
+  // Floor picks covering whole rows are boxed per row instead of per seat;
+  // a box joins the one above when that row is boxed too and as wide.
+  const whole = list.map(row => mode === 'floor' && row.every(seat => marked.has(seat.label)));
+  const joinsUp = list.map((row, i) => whole[i] && i > 0 && whole[i - 1] && !starts[i] && list[i - 1].length === row.length);
+  const band = i => !whole[i] ? '' : joinsUp[i] && joinsUp[i + 1] ? 'mid' : joinsUp[i] ? 'end' : joinsUp[i + 1] ? 'start' : 'single';
+  const rows = list.map((row, i) => `<div class="seat-row${starts[i] ? ' section-start' : ''}"${whole[i] ? ` data-band="${band(i)}"` : ''}>${row.map(seat => {
+    const title = seatTitle(seat), current = showCurrent && seat.label === state.selectedSeat, isMarked = marked.has(seat.label);
+    return `<button type="button" class="seat ${withStatus ? seatReviewStatus(seat.label) : ''}" data-seat="${escape(seat.label)}" data-seat-mode="${mode}" ${current ? 'data-current' : ''} ${isMarked && !whole[i] ? 'data-marked' : ''} aria-pressed="${current || isMarked}" data-tip="${escape(title)}" aria-label="${escape(title)}"></button>`;
+  }).join('')}</div>`).join('');
   return `<div class="seat-map-inner"><p class="seat-map-caption">${escape(caption)}</p>${tools ? `<div class="seat-tools">${tools}</div>` : ''}<div class="seat-area"><div class="stage-bar">STAGE</div><div class="seat-rows">${rows}</div></div>${key}</div>`;
 }
 
