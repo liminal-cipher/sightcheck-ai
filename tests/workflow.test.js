@@ -196,7 +196,7 @@ test('writes from several processes on one data directory are all kept',async()=
   const child=name=>new Promise((resolve,reject)=>spawn(process.execPath,['--input-type=module','-e',script,dir,name],{stdio:'inherit'}).on('exit',code=>code===0?resolve():reject(new Error(`exit ${code}`))));
   await Promise.all([child('a'),child('b'),(async()=>{for(let i=0;i<15;i++)await repository.createProject({name:`c${i}`});})()]);
   assert.equal((await new Repository(dir).listProjects()).projects.length,46);
-  assert.deepEqual((await readdir(dir)).sort(),['assets','state.json']);
+  assert.deepEqual((await readdir(dir)).sort(),['assets','state.json','state.json.bak']);
 });
 test('a lock left by a crashed process expires',async()=>{
   const {dir,repository}=await fixture(),lock=path.join(dir,'state.lock');
@@ -210,6 +210,21 @@ test('a failed commit leaves no temp file and no orphan photo',async t=>{
   try {
     await assert.rejects(repository.addEvidence(event.id,{expectedRevision:1,seatLabel:'C3',photoDataUrl:`data:image/png;base64,${photo.toString('base64')}`,capturedAt:'2026-10-01',eyeHeightM:1.2,lens:'테스트',note:'저장 실패 검증용 합성 이미지'}),{code:'EIO'});
   }finally{t.mock.restoreAll();syncBuiltinESMExports();}
-  assert.deepEqual((await readdir(dir)).sort(),['assets','state.json']);assert.deepEqual(await readdir(path.join(dir,'assets')),[]);
+  assert.deepEqual((await readdir(dir)).sort(),['assets','state.json','state.json.bak']);assert.deepEqual(await readdir(path.join(dir,'assets')),[]);
   assert.equal((await repository.getProject(event.projectId)).project.events[0].evidence.length,0);
+});
+test('a corrupt store answers a generic 500, is never overwritten and has a last-good copy',async t=>{
+  const {dir,repository,project}=await fixture(),{base,close}=await listen(createApiHandler({repository}));
+  t.mock.method(console,'error',()=>{});
+  try {
+    const saved=await readFile(path.join(dir,'state.json'),'utf8'),backup=JSON.parse(await readFile(path.join(dir,'state.json.bak'),'utf8'));
+    assert.equal(backup.projects[0].events.length,0);assert.equal(JSON.parse(saved).projects[0].events.length,1);
+    await writeFile(path.join(dir,'state.json'),'{"schemaVersion":1,"projects":[');
+    for(const [route,options] of [['/api/v1/publications/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',{}],['/api/v1/projects',{}],['/api/v1/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'덮어쓰기 시도'})}]]) {
+      const response=await fetch(`${base}${route}`,options),data=await response.json();
+      assert.equal(response.status,500);assert.equal(data.code,'STORE_UNREADABLE');assert.doesNotMatch(data.error,/JSON|position|Unexpected/);
+    }
+    await assert.rejects(repository.createEvent(project.id,{name:'덮어쓰기 시도'}),{code:'STORE_UNREADABLE'});
+    assert.equal(await readFile(path.join(dir,'state.json'),'utf8'),'{"schemaVersion":1,"projects":[');
+  }finally{await close();}
 });

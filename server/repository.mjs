@@ -1,4 +1,4 @@
-import {mkdir,readFile,writeFile,rename,rm,stat,open} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rename,rm,stat,open,copyFile} from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {DEFAULT_MODEL,toVenueModel,validateModel} from '../src/model.js';
@@ -54,7 +54,9 @@ export class Repository {
       return state;
     } catch(error) {
       if (error.code==='ENOENT') return {schemaVersion:1,projects:[],publications:[],assets:[]};
-      throw error;
+      // Never write over an unreadable store: every request fails until the operator repairs it.
+      console.error(`state.json을 읽지 못했습니다. 직전 정상본 state.json.bak으로 직접 복구할 수 있습니다: ${this.directory}`,error);
+      fail('저장소 파일을 읽지 못했습니다. 서버 로그를 확인하세요.',500,'STORE_UNREADABLE');
     }
   }
   // The queue orders writes inside this process; the lock file orders them across processes
@@ -81,6 +83,8 @@ export class Repository {
         const temporary=path.join(this.directory,`state-${randomUUID()}.tmp`);
         try {
           await writeDurable(temporary,JSON.stringify(state,null,2));
+          // The file just loaded under the lock is the last good state; keep it for manual recovery.
+          await copyFile(path.join(this.directory,'state.json'),path.join(this.directory,'state.json.bak')).catch(error=>{if(error.code!=='ENOENT') throw error;});
           await replace(temporary,path.join(this.directory,'state.json'));committed=true;
         } finally {await rm(temporary,{force:true});}
         return structuredClone(result);
