@@ -26,4 +26,5 @@ test('view description names the main cause, region and amount', () => {
 test('photo metadata reads as one short line', () => {
   assert.equal(formatDate('2026-11-20'), '2026년 11월 20일');
   assert.equal(photoMeta({capturedAt: '2026-11-20', eyeHeightM: 1.2, lens: '휴대폰 기본 렌즈'}), '2026년 11월 20일 촬영 · 눈높이 1.2m · 휴대폰 기본 렌즈');
+  assert.equal(photoMeta({capturedAt: '2026-11-20', eyeHeightM: 1.2, lens: '휴대폰 기본 렌즈'}, {year: false}), '11월 20일 촬영 · 눈높이 1.2m · 휴대폰 기본 렌즈');
 });

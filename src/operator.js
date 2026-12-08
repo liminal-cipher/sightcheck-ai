@@ -2,7 +2,7 @@ import './tokens.css';
 import './operator.css';
 import * as Model from './model.js';
 import { VenueViewer } from './scene.js';
-import { seatTitle, photoMeta, formatDate, hasFinalConsonant } from './widget-copy.js';
+import { seatTitle, photoMeta, hasFinalConsonant } from './widget-copy.js';
 
 // Operator studio (Figma page "03 운영자 스튜디오"): top bar with a show switcher,
 // a step rail, the 3D view over a seat map, and an inspector whose one 저장
@@ -403,7 +403,7 @@ function reviewPanel() {
   const title = `<h2 class="panel-title">${escape(seatTitle(seat))}</h2>`;
   if (!evidence) return `<div class="panel"><div class="panel-body">${title}<p class="muted small">이 좌석은 아직 현장 사진이 없어요. 3D 미리보기와 같은 방향으로 찍은 사진을 올려 주세요.</p>${picker}</div><div class="panel-actions">${button('사진 올리기', 'open-photo', 'primary grow')}</div></div>`;
   const { review, stale } = evidenceState(evidence);
-  const head = `${title}<p class="muted small">${escape(photoMeta({ ...evidence, eyeHeightM: evidence.eyeHeightM ?? 1.2 }))}</p><div>${button('다른 사진 올리기', 'open-photo', 'text')}</div>${picker}<hr class="rule">`;
+  const head = `${title}<p class="muted small">${escape(photoMeta({ ...evidence, eyeHeightM: evidence.eyeHeightM ?? 1.2 }, { year: false }))}</p><div>${button('다른 사진 올리기', 'open-photo', 'text')}</div>${picker}<hr class="rule">`;
   if (stale) return `<div class="panel"><div class="panel-body">${head}<p class="note warn">배치가 바뀌어서 이 사진으로는 대조할 수 없어요. 지금 배치에서 다시 찍어 올려 주세요.</p></div><div class="panel-actions">${button('사진 올리기', 'open-photo', 'primary grow')}</div></div>`;
   const id = escape(evidence.id);
   // Whether a photo is shown to the audience is fixed when it is uploaded (the API has no

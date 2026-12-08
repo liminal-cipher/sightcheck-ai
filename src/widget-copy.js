@@ -44,13 +44,15 @@ export function describeView(analysis) {
   return `${withParticle(subject, '이', '가')} ${analysis.targetName} ${withParticle(part, '을', '를')} ${amount}가려요.`;
 }
 
-export function formatDate(isoDate) {
+// The audience widget shows the year; the operator studio leaves it out.
+export function formatDate(isoDate, {year = true} = {}) {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate || '');
-  return match ? `${match[1]}년 ${Number(match[2])}월 ${Number(match[3])}일` : '';
+  if (!match) return '';
+  return `${year ? `${match[1]}년 ` : ''}${Number(match[2])}월 ${Number(match[3])}일`;
 }
 
-export function photoMeta(evidence) {
-  const parts = [`${formatDate(evidence.capturedAt)} 촬영`, `눈높이 ${Number(evidence.eyeHeightM.toFixed(2))}m`];
+export function photoMeta(evidence, options) {
+  const parts = [`${formatDate(evidence.capturedAt, options)} 촬영`, `눈높이 ${Number(evidence.eyeHeightM.toFixed(2))}m`];
   if (evidence.lens) parts.push(evidence.lens);
   return parts.join(' · ');
 }
