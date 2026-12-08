@@ -58,7 +58,8 @@ else {
       grid.append(line);
     }
     status.textContent = '';
-    window.addEventListener('pagehide', () => widget.destroy());
+    // Keep the widget for the back/forward cache; only a real unload removes it.
+    window.addEventListener('pagehide', event => {if (!event.persisted) widget.destroy();});
   } catch (error) {
     status.textContent = error.message || '게시된 공연을 불러오지 못했어요.';
   }

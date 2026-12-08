@@ -176,7 +176,8 @@ function mount() {
   window.addEventListener('beforeunload', event => {
     if ([...state.drafts.values()].some(d => d.dirty || d.pending.size) || [...state.photos.values()].some(p => p.dataUrl)) { event.preventDefault(); event.returnValue = ''; }
   });
-  window.addEventListener('pagehide', () => preview?.destroy?.());
+  // Keep the 3D view when the page goes into the back/forward cache.
+  window.addEventListener('pagehide', event => { if (!event.persisted) preview?.destroy?.(); });
 }
 
 function saveStatus() {

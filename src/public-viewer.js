@@ -231,5 +231,8 @@ async function checkPublication() {
 }
 const timer = setInterval(checkPublication, 15000);
 document.addEventListener('visibilitychange', () => {if (!document.hidden) checkPublication();});
-window.addEventListener('pagehide', () => {clearInterval(timer); viewer?.destroy();});
+// A page kept in the back/forward cache comes back as it was, so only a real
+// unload frees the 3D view; on return the publication is checked again.
+window.addEventListener('pagehide', event => {if (event.persisted) return; clearInterval(timer); viewer?.destroy();});
+window.addEventListener('pageshow', event => {if (event.persisted) checkPublication();});
 load();
