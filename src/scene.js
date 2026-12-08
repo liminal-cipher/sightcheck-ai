@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getSeats, getObstacles, eyePosition, analyzeSightline, getTarget, targetQuaternion } from './model.js';
 
 // Neutral grays follow the 3D placeholders in the Figma file; red (color/accent)
@@ -10,6 +11,59 @@ import { getSeats, getObstacles, eyePosition, analyzeSightline, getTarget, targe
 // (color/on-overlay) outline, as in Figma frame "02 배치".
 const color = { seat: '#5c5c5e', selected: '#b0122c', compared: '#0e6b75', wood: '#55403a', dark: '#171820', rail: '#343b47', backdrop: '#2a2a2d', outline: '#ffffff' };
 const OUTLINE_PX = 1.5;
+
+// The color of seat `id` in a view.
+export function seatColor(id, {selected, comparison}) {
+  return id === selected ? color.selected : id === comparison ? color.compared : color.seat;
+}
+
+// A convex polygon, counter-clockwise in its own (a, b) plane, extruded along
+// c from 0 to `depth` and moved by `matrix`: flat-shaded triangles with a
+// gray `shade` as vertex color. Side walls listed in `open` (edge i runs from
+// point i to point i + 1) are left out: they face the floor and are never seen.
+function prism(points, depth, matrix, shade, open = []) {
+  const position = [];
+  const add = (...vertices) => { for (const [a, b, c] of vertices) position.push(a, b, c); };
+  for (let i = 1; i < points.length - 1; i++) {
+    add([...points[0], depth], [...points[i], depth], [...points[i + 1], depth]);
+    add([...points[0], 0], [...points[i + 1], 0], [...points[i], 0]);
+  }
+  points.forEach((p, i) => {
+    if (open.includes(i)) return;
+    const q = points[(i + 1) % points.length];
+    add([...p, 0], [...q, 0], [...q, depth], [...p, 0], [...q, depth], [...p, depth]);
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.applyMatrix4(matrix);
+  geometry.computeVertexNormals();
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Array(position.length).fill(shade), 3));
+  return geometry;
+}
+
+// One theatre seat in metres, facing -z (yaw 0) with its origin on the floor
+// right under the eye point (model.js eyePosition): a reclined back with a
+// chamfered top (top edge about 0.95 m), a cushion with a sloped front edge
+// (0.45 m), and two side standards that end in slim armrests (0.64 m), 0.55 m
+// wide overall. Display only: the sight-line math ignores seats. 56 triangles.
+export function seatGeometry() {
+  // Profiles drawn as (forward, up) are extruded sideways along +x.
+  const sideways = (x, width) => new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0)).setPosition(x - width / 2, 0, 0);
+  const back = new THREE.Matrix4().makeTranslation(0, 0.4, 0.17).multiply(new THREE.Matrix4().makeRotationX(THREE.MathUtils.degToRad(13)));
+  const parts = [
+    // Back, seen from the front: 0.48 wide, 0.56 tall, chamfered top corners.
+    prism([[-0.24, 0], [0.24, 0], [0.24, 0.49], [0.18, 0.56], [-0.18, 0.56], [-0.24, 0.49]], 0.07, back, 1, [0]),
+    // Cushion side profile: slightly raised, sloped front edge.
+    prism([[-0.18, 0.35], [0.2, 0.35], [0.26, 0.4], [0.25, 0.45], [0.19, 0.47], [-0.18, 0.455]], 0.45, sideways(0, 0.45), 1, [0]),
+  ];
+  // Side standards: narrow on the floor, an armrest on top; darker than the seat.
+  // At 0.55 m seat spacing neighboring standards touch and read as one.
+  for (const x of [-0.26, 0.26]) parts.push(prism([[-0.18, 0], [0.06, 0], [0.22, 0.64], [-0.22, 0.64]], 0.03, sideways(x, 0.03), 0.6, [0]));
+  const geometry = mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  geometry.computeBoundingBox(); geometry.computeBoundingSphere();
+  return geometry;
+}
 
 // Frees everything a subtree holds on the GPU. InstancedMesh keeps its own
 // instance buffers, which only its dispose() releases.
@@ -216,29 +270,28 @@ export class VenueViewer {
     }
   }
 
+  // All seats are one InstancedMesh of seatGeometry(); the instance color is
+  // the seat's color (seatColor) and the white material lets it show as is.
   createSeats(root) {
-    const seatMat = this.material(color.seat);
-    const parts = [
-      {size:[0.58, 0.14, 0.5], offset:[0, 0.47, 0]},
-      {size:[0.6, 0.68, 0.11], offset:[0, 0.78, 0.24]},
-      {size:[0.07, 0.12, 0.48], offset:[-0.35, 0.69, 0]},
-      {size:[0.07, 0.12, 0.48], offset:[0.35, 0.69, 0]},
-    ];
-    this.seatInstances = [];
-    const matrix = new THREE.Matrix4();
-    for (const part of parts) {
-      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(...part.size), seatMat, this.seats.length);
-      for (const seat of this.seats) {
-        const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),THREE.MathUtils.degToRad(seat.yaw || 0));
-        const p=new THREE.Vector3(...part.offset).applyQuaternion(q).add(new THREE.Vector3(seat.x,seat.floor,seat.z));
-        matrix.compose(p,q,new THREE.Vector3(1,1,1));
-        mesh.setMatrixAt(seat.id, matrix); mesh.setColorAt(seat.id, new THREE.Color(color.seat));
-      }
-      root.add(mesh); this.seatInstances.push(mesh);
+    const mesh = this.seatMesh = new THREE.InstancedMesh(seatGeometry(), this.material('#ffffff', {vertexColors: true}), this.seats.length);
+    mesh.name = 'seats';
+    const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), rotation = new THREE.Quaternion(), scale = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+    for (const seat of this.seats) {
+      rotation.setFromAxisAngle(up, THREE.MathUtils.degToRad(seat.yaw || 0));
+      mesh.setMatrixAt(seat.id, matrix.compose(position.set(seat.x, seat.floor, seat.z), rotation, scale));
     }
-    const frame = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.4, 0.3), this.material('#2b2b2d'), this.seats.length);
-    for (const seat of this.seats) {matrix.makeTranslation(seat.x, seat.floor + 0.2, seat.z); frame.setMatrixAt(seat.id, matrix);}
-    root.add(frame);
+    root.add(mesh); this.paintSeats();
+  }
+  paintSeats() {
+    const mesh = this.seatMesh;
+    if (!mesh) return;
+    const colors = new Map();
+    for (const seat of this.seats) {
+      const hex = seatColor(seat.id, this.view);
+      if (!colors.has(hex)) colors.set(hex, new THREE.Color(hex));
+      mesh.setColorAt(seat.id, colors.get(hex));
+    }
+    mesh.instanceColor.needsUpdate = true;
   }
 
   setView(view) {
@@ -246,10 +299,7 @@ export class VenueViewer {
     const highlight = (view.highlightObstacle ?? this.view.highlightObstacle) !== this.view.highlightObstacle;
     this.view = {...this.view, ...view};
     if (changed) {this.yaw = 0; this.pitch = 0;}
-    if (!this.unavailable && this.seatInstances) for (const mesh of this.seatInstances) {
-      for (const seat of this.seats) mesh.setColorAt(seat.id, new THREE.Color(seat.id === view.selected ? color.selected : seat.id === view.comparison ? color.compared : color.seat));
-      mesh.instanceColor.needsUpdate = true;
-    }
+    this.paintSeats();
     if (highlight) this.updateHighlight();
     this.updateOverlay(); this.schedule();
   }

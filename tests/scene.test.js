@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {VenueViewer, disposeTree} from '../src/scene.js';
+import {VenueViewer, disposeTree, seatGeometry} from '../src/scene.js';
+import {toVenueModel, DEFAULT_MODEL} from '../src/model.js';
 
 const disposed = target => { const flag = {value: false}; target.addEventListener('dispose', () => { flag.value = true; }); return flag; };
 
@@ -47,4 +48,43 @@ test('an unknown obstacle id highlights nothing', () => {
   const viewer = fakeViewer(['rail']);
   viewer.view.highlightObstacle = 'deleted'; viewer.updateHighlight();
   assert.equal(outlines(viewer.obstacleMeshes.get('rail')).length, 0);
+});
+
+test('a seat is one small flat-shaded geometry of real seat size', () => {
+  const geometry = seatGeometry();
+  assert.equal(geometry.index, null);
+  assert.deepEqual(Object.keys(geometry.attributes).sort(), ['color', 'normal', 'position']);
+  const {position, normal} = geometry.attributes;
+  assert.equal(position.count / 3, 56, 'triangles per seat');
+  const {min, max} = geometry.boundingBox;
+  assert.ok(max.x - min.x <= 0.56 && max.x - min.x >= 0.5, `width ${max.x - min.x}`);
+  assert.equal(min.y, 0);
+  assert.ok(max.y > 0.93 && max.y < 1, `back top ${max.y}`);
+  assert.ok(min.z > -0.3 && max.z < 0.4, `depth ${min.z}..${max.z}`);
+  // Above the armrests only the back remains, behind the eye point (x 0, z 0).
+  for (let i = 0; i < position.count; i++) {
+    if (position.getY(i) > 0.65) assert.ok(position.getZ(i) > 0.15, `vertex ${i} above the armrests sits in front of the back`);
+    assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-5);
+  }
+  geometry.dispose();
+});
+
+// rebuild() without WebGL: the scene graph only, no renderer.
+function sceneViewer() {
+  const viewer = Object.create(VenueViewer.prototype);
+  Object.assign(viewer, {view: {selected: 2, comparison: null, mode: 'seat'}, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), cameraB: new THREE.PerspectiveCamera(), schedule() {}});
+  return viewer;
+}
+
+test('all seats are one instanced mesh, freed by the next rebuild', () => {
+  const viewer = sceneViewer(), model = toVenueModel(DEFAULT_MODEL);
+  viewer.rebuild(model, 'theatre');
+  const seats = viewer.root.children.filter(child => child.isInstancedMesh);
+  assert.equal(seats.length, 1);
+  assert.equal(seats[0], viewer.seatMesh);
+  assert.equal(seats[0].count, model.seats.length);
+  const first = viewer.seatMesh, flags = [disposed(first), disposed(first.geometry), disposed(first.material)];
+  viewer.rebuild(model, 'theatre');
+  assert.deepEqual(flags.map(f => f.value), [true, true, true]);
+  assert.notEqual(viewer.seatMesh, first);
 });
