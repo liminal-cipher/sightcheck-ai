@@ -32,6 +32,8 @@ MIN_NUMBER_GLYPH_HEIGHT = 18
 # alone, C, F, M and P fell below the accepted confidence at some heights.
 LETTER_RETRY_HEIGHT = 18
 LETTER_RETRY_ORDER = ('enlarged','resized')
+# Glyph height in pixels for the second, checking read of a tinted zone or row mark (see read_mark).
+MARK_CHECK_HEIGHT = 18
 
 
 def write_json(path, value):
@@ -64,6 +66,30 @@ def detect_shapes(rgb):
     seats.sort(key=lambda b:(b[1],b[0])); rows.sort(key=lambda b:(b[1],b[0]))
     return seats, rows, special, {'status':'ok','modal_cell_size_px':size,
                                 'neutral_mask_threshold':[70,180],'channel_spread_max':20}
+
+
+def detect_tinted_marks(rgb, size):
+    """Find light tinted discs other than the pale-blue row markers.
+
+    Theatre 2 labels its orchestra pit with a mint disc reading OP and two
+    mint row markers (1, 2) on the left of the rows only; the pale-blue mask
+    in detect_shapes never sees them. A disc of row-marker size is a 'row'
+    mark, a larger one a 'zone' mark. Thin frames and legend swatches fail the
+    fill or size tests. Each mark keeps its median tint for matching.
+    """
+    a = np.asarray(rgb).astype('int16')
+    pale = (a[:,:,2]>a[:,:,0]+10) & (a[:,:,2]>a[:,:,1]+2) & (a[:,:,0]>150) & (a[:,:,2]>200)
+    tinted = (a.max(2)-a.min(2)>=15) & (a.min(2)>140) & ~pale
+    marks = []
+    for (x,y,w,h),area in components(tinted):
+        if not (.8<=w/h<=1.25 and area/(w*h)>.6):
+            continue
+        role = 'row' if .7*size<w<1.3*size else 'zone' if 1.3*size<=w<=2.5*size else None
+        if role:
+            tint = np.median(a[y:y+h,x:x+w][tinted[y:y+h,x:x+w]],axis=0)
+            marks.append({'bbox_xywh_px':[x,y,w,h],'role':role,'tint':[int(v) for v in tint]})
+    marks.sort(key=lambda m:(m['bbox_xywh_px'][1],m['bbox_xywh_px'][0]))
+    return marks
 
 
 def ink_height(crop):
@@ -162,6 +188,11 @@ def read_letter(marker):
     return marker['text'] if marker['confidence']>=60 and re.fullmatch('[A-Z]',marker['text']) else None
 
 
+def accepted_letter(marker):
+    """read_letter, unless guard_row_order rejected the letter."""
+    return None if marker.get('order_rejected') else read_letter(marker)
+
+
 def marker_lines(rows, size):
     """Group row markers that share a horizontal line, top to bottom."""
     lines = []
@@ -179,10 +210,11 @@ def infer_rows_between(rows, size):
     The line must have a marker on two sides, sit within one row pitch of both
     neighbors, and those neighbors must be two letters apart (H ? J). A first or
     last row, two unread rows in a run, and a line across a section gap stay
-    unread. The inferred letter is stored apart from the OCR text.
+    unread. The inferred letter is stored apart from the OCR text. A letter
+    rejected by guard_row_order counts as unread here.
     """
     def line_letter(line):
-        letters = [read_letter(marker) for marker in line]
+        letters = [accepted_letter(marker) for marker in line]
         return letters[0] if len(line)>=2 and None not in letters and len(set(letters))==1 else None
     def height(line):
         return sum(marker['center_px'][1] for marker in line)/len(line)
@@ -194,18 +226,80 @@ def infer_rows_between(rows, size):
         if height(line)-height(above)>size*1.8 or height(below)-height(line)>size*1.8:
             continue
         letter = chr((ord(first)+ord(last))//2)
-        if all(read_letter(marker) in (None,letter) for marker in line):
+        if all(accepted_letter(marker) in (None,letter) for marker in line):
             for marker in line:
-                if read_letter(marker) is None:
+                if accepted_letter(marker) is None:
                     marker['inferred_text'] = letter
     return rows
+
+
+def unsure_order(values):
+    """Indices that are not placed for certain in the longest strictly monotonic run of values.
+
+    A value is kept only when it lies on every longest run, increasing or
+    decreasing, whichever is longer. When two values could swap places (A B D
+    C E) both are returned, and when both directions are equally long every
+    index is returned: the order alone cannot say which value is wrong.
+    """
+    n = len(values)
+    if n < 2:
+        return set()
+    best = []
+    for sign in (1,-1):
+        v = [sign*value for value in values]
+        ending = [1]*n
+        for i in range(n):
+            ending[i] = 1+max((ending[j] for j in range(i) if v[j]<v[i]),default=0)
+        starting = [1]*n
+        for i in reversed(range(n)):
+            starting[i] = 1+max((starting[j] for j in range(i+1,n) if v[j]>v[i]),default=0)
+        length = max(ending)
+        on_run = [i for i in range(n) if ending[i]+starting[i]-1==length]
+        places = Counter(ending[i] for i in on_run)
+        best.append((length,{i for i in on_run if places[ending[i]]==1}))
+    (up,kept_up),(down,kept_down) = best
+    kept = kept_up if up>down else kept_down if down>up else set()
+    return set(range(n))-kept
+
+
+def guard_row_order(rows, size):
+    """Reject row letters that break the order of the rows around them.
+
+    Marker lines read as one letter on both sides should run alphabetically
+    down the page, in either direction; skipped letters (no I or O) keep the
+    order. The check runs within each section, split where marker lines are
+    more than 1.8 cell widths apart, so a plan that restarts its letters on
+    another floor is not rejected. A rejected marker keeps its OCR text, gets
+    order_rejected, and its seats abstain unless infer_rows_between names the
+    line from its neighbors.
+    """
+    def line_letter(line):
+        letters = [read_letter(marker) for marker in line]
+        return letters[0] if len(line)>=2 and None not in letters and len(set(letters))==1 else None
+    sections, previous = [], None
+    for line in marker_lines(rows,size):
+        y = sum(marker['center_px'][1] for marker in line)/len(line)
+        if previous is None or y-previous>size*1.8:
+            sections.append([])
+        sections[-1].append(line)
+        previous = y
+    rejected = []
+    for section in sections:
+        lettered = [line for line in section if line_letter(line)]
+        for i in unsure_order([ord(line_letter(line)) for line in lettered]):
+            rejected.append(line_letter(lettered[i]))
+            for marker in lettered[i]:
+                marker['order_rejected'] = True
+    return rejected
 
 
 def assign_identity(box, number, rows, zones, size):
     """Take a row name from two agreeing markers; never from row order alone.
 
     A marker counts when OCR read its letter or infer_rows_between named it; the
-    second case is reported as row_source 'inferred_between_rows'.
+    second case is reported as row_source 'inferred_between_rows'. A letter that
+    guard_row_order rejected and inference did not replace makes the seat
+    abstain with reason 'row_letter_out_of_order'.
     """
     x,y,w,h = box
     cx,cy = x+w/2,y+h/2
@@ -214,7 +308,11 @@ def assign_identity(box, number, rows, zones, size):
     if len(box_zones)==1:
         return {'block':box_zones[0]['text'],'row':None,'number':number,
                 'seat_id':f"{box_zones[0]['text']}:{number}", 'reason':None,'row_source':None}
-    near = [(read_letter(r),r.get('inferred_text')) for r in rows if abs(cy-r['center_px'][1])<size*.55]
+    close = [r for r in rows if abs(cy-r['center_px'][1])<size*.55]
+    if any(r.get('order_rejected') and not r.get('inferred_text') for r in close):
+        return {'block':None,'row':None,'number':number,'seat_id':None,'row_source':None,
+                'reason':'row_letter_out_of_order'}
+    near = [(accepted_letter(r),r.get('inferred_text')) for r in close]
     near = [(read or inferred,read is None) for read,inferred in near if read or inferred]
     letters = {letter for letter,_ in near}
     # A single row marker could label a nearby unrelated zone: require two sides.
@@ -247,6 +345,102 @@ def bound_box_zones(zones, boxes, size):
     return zones
 
 
+def read_mark(mark):
+    """A tinted mark's text when the enlarged read is accepted and the resized read agrees, else None.
+
+    One mark names a whole zone or row, so a single misread mislabels every
+    cell of it; row letters get a second, independent read from the marker on
+    the other side, a mark gets one from the same glyph at MARK_CHECK_HEIGHT.
+    The resized read of OP often scores below 60 while spelling it right, so
+    only its text has to match. On a copy of Theatre 2 resized 0.9 times, OP
+    was read CP at confidence 63 enlarged and OP resized: without the check,
+    40 seats got a wrong zone.
+    """
+    pattern = r'\d{1,2}|[A-Z]' if mark['role']=='row' else r'[A-Z][A-Z0-9-]{0,5}'
+    if mark['confidence']>=60 and re.fullmatch(pattern,mark['text']) and mark.get('check_text')==mark['text']:
+        return mark['text']
+    return None
+
+
+def zone_mark_rows(marks, boxes, size):
+    """Map cells to (zone, row) through a zone mark and the row marks in its tint.
+
+    A zone mark collects the row marks of the same tint that sit right beside
+    it (within two cell widths) and within its height. Every collected mark
+    must be read, and their names must run in order down the page; otherwise
+    the whole zone abstains. Each row mark then labels the cells on its line
+    that run away from the zone mark: the first cell within two cell widths of
+    the mark, the rest touching (centers within 1.5 cell widths). The run stops
+    at the first gap. Returns {box index: {'zone', 'row'}} and the zone notes.
+    """
+    centers = [(x+w/2,y+h/2) for x,y,w,h in boxes]
+    cells, notes = {}, []
+    for zone in (m for m in marks if m['role']=='zone'):
+        zx,zy,zw,zh = zone['bbox_xywh_px']
+        name = read_mark(zone)
+        column = []
+        for mark in (m for m in marks if m['role']=='row'):
+            mx,my,mw,mh = mark['bbox_xywh_px']
+            cx,cy = mx+mw/2,my+mh/2
+            beside = 0<cx-(zx+zw)<2*size or 0<zx-cx<2*size
+            if (beside and zy-size*.75<=cy<=zy+zh+size*.75
+                    and max(abs(a-b) for a,b in zip(mark['tint'],zone['tint']))<=24):
+                column.append((cy,cx,mark))
+        column.sort(key=lambda entry:entry[0])
+        rows = [read_mark(mark) for _,_,mark in column]
+        note = {'zone':name,'row_marks':len(column),'rows':rows,'cells':0,'status':'ok'}
+        notes.append(note)
+        if not name or not column or None in rows:
+            note['status'] = 'unread_mark' if column else 'no_row_marks'
+            continue
+        if len({row.isdigit() for row in rows})>1 or unsure_order([int(row) if row.isdigit() else ord(row)
+                                                                   for row in rows]):
+            note['status'] = 'row_marks_out_of_order'
+            continue
+        for (cy,cx,mark),row in zip(column,rows):
+            away = 1 if cx>zx+zw/2 else -1
+            line = sorted((i for i,(x,y) in enumerate(centers) if abs(y-cy)<size*.55 and (x-cx)*away>0),
+                          key=lambda i:(centers[i][0]-cx)*away)
+            previous, position = cx, 0
+            for i in line:
+                if abs(centers[i][0]-previous)>(2 if position==0 else 1.5)*size:
+                    break
+                cells[i] = {'zone':name,'row':row,'position':position}
+                previous, position = centers[i][0], position+1
+            note['cells'] += position
+    return cells, notes
+
+
+def zone_identities(seats, zone_cells, rows, size):
+    """Give unresolved seats the zone and row of a zone mark, checking each run's numbers.
+
+    The numbers read along one run must be strictly monotonic, or every seat of
+    the run abstains ('zone_row_sequence_broken'). A seat that a row-letter
+    marker or a BOX column also claims abstains ('conflicting_zone_and_row').
+    """
+    runs = {}
+    for i,cell in zone_cells.items():
+        runs.setdefault((cell['zone'],cell['row']),[]).append(i)
+    for (zone,row),members in runs.items():
+        members.sort(key=lambda i:zone_cells[i]['position'])
+        numbers = [seats[i]['number'] for i in members if seats[i]['number'] is not None]
+        broken = bool(unsure_order(numbers))
+        for i in members:
+            seat = seats[i]
+            if seat['number'] is None:
+                continue
+            claimed = seat['seat_id'] is not None or any(
+                abs(seat['center_px'][1]-r['center_px'][1])<size*.55 and (read_letter(r) or r.get('inferred_text'))
+                for r in rows)
+            reason = 'conflicting_zone_and_row' if claimed else 'zone_row_sequence_broken' if broken else None
+            if reason:
+                seat.update(block=None,row=None,seat_id=None,row_source=None,reason=reason)
+            else:
+                seat.update(block=zone,row=row,seat_id=f'{zone}:{row}-{seat["number"]}',row_source='zone_mark',
+                            reason=None)
+    return seats
+
+
 def gap_candidates(seats, size):
     """Flag one-cell holes only; holes may be deliberate and are never seats."""
     groups = []
@@ -269,7 +463,7 @@ def gap_candidates(seats, size):
 
 
 def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT, letter_retry_height=LETTER_RETRY_HEIGHT,
-        infer_rows=True):
+        infer_rows=True, zone_marks=True, row_order_guard=True):
     destination = destination.resolve(); destination.mkdir(parents=True,exist_ok=True)
     with Image.open(source) as image:
         metadata = {'format':image.format,'source_mode':image.mode,'size_px':list(image.size),
@@ -277,8 +471,10 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT, letter_retry_heig
         rgb = image.convert('RGB')
     rgb.save(destination/'rgb.png')
     boxes,row_boxes,special,parameters = detect_shapes(rgb)
+    marks = detect_tinted_marks(rgb,parameters['modal_cell_size_px']) if zone_marks and boxes else []
     write_json(destination/'shape-detection.json',{'boxes_xywh_px':boxes,'row_marker_boxes_xywh_px':row_boxes,
-                                                  'blue_region_boxes_xywh_px':special,'parameters':parameters})
+                                                  'blue_region_boxes_xywh_px':special,
+                                                  'tinted_marks':marks,'parameters':parameters})
     jobs,number_maps = make_mosaics(rgb,boxes,'numbers',destination,retry_height)
     retry_scale = jobs[0].get('retry_scale') if jobs else None
     glyph_height = jobs[0]['glyph_height_px'] if jobs else None
@@ -291,19 +487,35 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT, letter_retry_heig
                                  'plan_glyph_height_px':row_jobs[0]['glyph_height_px'] if row_jobs else None,
                                  'infer_between_read_rows':bool(infer_rows)}
     jobs.extend(row_jobs)
+    # Tinted marks are read like row letters but may hold digits or a zone name (kind 'labels'), once
+    # enlarged and once more, as a separate job, from the mosaic resized to MARK_CHECK_HEIGHT.
+    mark_jobs,mark_maps = make_mosaics(rgb,[m['bbox_xywh_px'] for m in marks],'labels',destination,
+                                       MARK_CHECK_HEIGHT,('enlarged',))
+    check_maps = []
+    for job in [job for job in mark_jobs if 'retry_image' in job]:
+        tiles = [{'index':entry['index'],'tile':entry['retry_tile']} for entry in job['tiles']]
+        output = Path(job['output']).with_name(Path(job['output']).stem+'-check.json')
+        mark_jobs.append({'image':job['retry_image'],'output':str(output),'kind':'labels','tiles':tiles})
+        check_maps.append((output,tiles))
+    jobs.extend(mark_jobs)
     jobs.append({'image':str(destination/'rgb.png'),'output':str(destination/'page-ocr.json'),'kind':'page'})
     write_json(destination/'ocr-jobs.json',jobs)
     subprocess.run(['node',str(BASE/'local-ocr.mjs'),str(destination/'ocr-jobs.json')],check=True,cwd=BASE.parent.parent)
-    numbers, row_text = read_mosaics(number_maps), read_mosaics(row_maps)
+    numbers, row_text, mark_text = read_mosaics(number_maps), read_mosaics(row_maps), read_mosaics(mark_maps)
     rows = [{'bbox_px':[x,y,x+w,y+h],'center_px':[x+w/2,y+h/2],**row_text[i]}
             for i,(x,y,w,h) in enumerate(row_boxes)]
+    mark_check = read_mosaics(check_maps)
+    marks = [{**mark,**mark_text[i],'check_text':mark_check[i]['text'],'check_confidence':mark_check[i]['confidence']}
+             for i,mark in enumerate(marks)]
     page_words = json.loads((destination/'page-ocr.json').read_text())['words']
     zones = [{**w,'text':w['text'].replace('BOX','BOX-').replace('--','-')}
              for w in page_words if re.fullmatch(r'BOX-?\d+|OP',w['text']) and w['confidence']>=60]
     seats = []
     size = parameters.get('modal_cell_size_px',1)
+    rejected_rows = guard_row_order(rows,size) if row_order_guard else []
     if infer_rows:
         infer_rows_between(rows,size)
+    parameters['row_letters'].update(order_guard=bool(row_order_guard))
     bound_box_zones(zones,boxes,size)
     for i,box in enumerate(boxes):
         x,y,w,h = box; ocr = numbers[i]
@@ -313,6 +525,9 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT, letter_retry_heig
         seats.append({'candidate_id':f'shape-{i:04}', 'kind':'regular_seat_shape_candidate',
                       'bbox_px':[x,y,x+w,y+h],'center_px':[x+w/2,y+h/2], 'ocr':ocr,
                       **identity,'review_status':'unreviewed'})
+    zone_cells, zone_notes = zone_mark_rows(marks,boxes,size)
+    zone_identities(seats,zone_cells,rows,size)
+    parameters['zone_marks'] = {'enabled':bool(zone_marks),'zones':zone_notes}
     duplicates = {k for k,v in Counter(s['seat_id'] for s in seats if s['seat_id']).items() if v>1}
     for seat in seats:
         if seat['seat_id'] in duplicates:
@@ -346,12 +561,16 @@ def run(source, destination, retry_height=NUMBER_RETRY_HEIGHT, letter_retry_heig
                              'ocr_text':s['ocr']['text'],'confidence':s['ocr']['confidence']})
     result = {'source_filename':source.name,**metadata,'parameters':parameters,
               'coordinate_system':'image pixels, top-left origin; no physical scale',
-              'seats':seats,'row_markers':rows,'zone_labels':zones,'accessibility_regions':accessibility,
+              'seats':seats,'row_markers':rows,'zone_labels':zones,'tinted_marks':marks,
+              'accessibility_regions':accessibility,
               'gap_candidates':gaps,'summary':{'shape_candidates':len(seats),
               'number_ocr_accepted':sum(s['number'] is not None for s in seats),
               'identity_candidates':sum(s['seat_id'] is not None for s in seats),
               'identities_with_inferred_row':sum(s['seat_id'] is not None and s['row_source']=='inferred_between_rows'
                                                  for s in seats),
+              'identities_from_zone_marks':sum(s['seat_id'] is not None and s['row_source']=='zone_mark'
+                                               for s in seats),
+              'row_letters_rejected_by_order':rejected_rows,
               'unmatched':sum(s['seat_id'] is None for s in seats),'duplicate_ids':sorted(duplicates),
               'blue_regions':len(accessibility),'gap_candidates':len(gaps),
               'reasons':dict(Counter(s['reason'] for s in seats if s['reason'])),'warnings':warnings,
@@ -371,9 +590,13 @@ if __name__ == '__main__':
                              'enlarged mosaic')
     parser.add_argument('--no-row-inference',action='store_true',
                         help='Leave a row unread even when the rows directly above and below it were read')
+    parser.add_argument('--no-zone-marks',action='store_true',
+                        help='Ignore tinted zone and row marks (such as the orchestra-pit OP, 1, 2)')
+    parser.add_argument('--no-row-order-guard',action='store_true',
+                        help='Keep row letters that break the alphabetical order of their section')
     args = parser.parse_args()
     summary = run(args.image,args.output_dir,args.retry_height,args.letter_retry_height,
-                  not args.no_row_inference)['summary']
+                  not args.no_row_inference,not args.no_zone_marks,not args.no_row_order_guard)['summary']
     for warning in summary['warnings']:
         print(f"WARNING: {warning['message']}",file=sys.stderr)
     print(json.dumps(summary))

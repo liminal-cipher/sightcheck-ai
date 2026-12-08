@@ -89,6 +89,8 @@ def main():
     parser.add_argument('--retry-height', type=float, default=NUMBER_RETRY_HEIGHT)
     parser.add_argument('--letter-retry-height', type=float, default=LETTER_RETRY_HEIGHT)
     parser.add_argument('--no-row-inference', action='store_true')
+    parser.add_argument('--no-zone-marks', action='store_true')
+    parser.add_argument('--no-row-order-guard', action='store_true')
     args = parser.parse_args()
     rows = []
     for theatre in args.theatre or THEATRES:
@@ -97,7 +99,8 @@ def main():
         for factor in args.factor or FACTORS:
             destination = args.output_dir/f'x{factor:g}'/theatre
             result = run(resized_plan(source, factor, destination/'plan.png'), destination, args.retry_height,
-                         args.letter_retry_height, not args.no_row_inference)
+                         args.letter_retry_height, not args.no_row_inference, not args.no_zone_marks,
+                         not args.no_row_order_guard)
             cell_size = result['parameters'].get('modal_cell_size_px', 0)/factor
             rows.append({'theatre': theatre, 'factor': factor,
                          'digit_height_px': result['parameters']['number_retry']['plan_glyph_height_px'],
@@ -114,6 +117,7 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=True)
     summary = {'reference': args.readings, 'retry_height': args.retry_height,
                'letter_retry_height': args.letter_retry_height, 'row_inference': not args.no_row_inference,
+               'zone_marks': not args.no_zone_marks, 'row_order_guard': not args.no_row_order_guard,
                'totals': totals, 'runs': rows}
     (args.output_dir/'summary.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
     print(f"{'factor':>7}{'digit px':>12}{'warned':>8}{'numbers r/w/a':>16}{'identities r/w/a':>19}")

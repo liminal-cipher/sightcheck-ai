@@ -3,7 +3,9 @@ import tempfile
 import unittest
 from PIL import Image, ImageDraw
 from image_baseline import (MIN_NUMBER_GLYPH_HEIGHT, assign_identity, bound_box_zones, detect_shapes,
-                            gap_candidates, glyph_warnings, infer_rows_between, make_mosaics)
+                            detect_tinted_marks, gap_candidates, glyph_warnings, guard_row_order,
+                            infer_rows_between, make_mosaics, read_mark, unsure_order, zone_identities,
+                            zone_mark_rows)
 
 
 def ink_size(image, tile):
@@ -134,6 +136,150 @@ class RowInferenceTests(unittest.TestCase):
         rows = markers((100,'H',92),(140,'',0),(180,'J',96))
         rows[2].update(text='T',confidence=80)
         self.assertEqual(set(self.inferred(rows)),{None})
+
+
+class RowOrderGuardTests(unittest.TestCase):
+    def test_unsure_order_keeps_only_values_with_one_possible_place(self):
+        self.assertEqual(unsure_order([]),set())
+        self.assertEqual(unsure_order([5]),set())
+        self.assertEqual(unsure_order([1,2,3,4,6]),set())
+        self.assertEqual(unsure_order([9,7,4,1]),set())
+        self.assertEqual(unsure_order([1,2,9,4,5]),{2})
+        self.assertEqual(unsure_order([1,2,4,3,5]),{2,3})
+        self.assertEqual(unsure_order([1,2,2,3]),{1,2})
+        self.assertEqual(unsure_order([2,3,1]),{0,1,2})
+
+    def test_without_the_guard_a_misread_row_is_a_silent_wrong_answer(self):
+        rows = markers((100,'N',91),(140,'O',90),(180,'D',88),(220,'Q',93),(260,'R',92))
+        self.assertEqual(assign_identity([200,165,30,30],7,rows,[],30)['seat_id'],'main:D-7')
+
+    def test_misread_between_read_rows_is_inferred_and_marked(self):
+        rows = markers((100,'N',91),(140,'O',90),(180,'D',88),(220,'Q',93),(260,'R',92))
+        self.assertEqual(guard_row_order(rows,30),['D'])
+        infer_rows_between(rows,30)
+        seat = assign_identity([200,165,30,30],7,rows,[],30)
+        self.assertEqual((seat['seat_id'],seat['row_source']),('main:P-7','inferred_between_rows'))
+        self.assertEqual(rows[4]['text'],'D')
+        self.assertEqual(assign_identity([200,125,30,30],7,rows,[],30)['seat_id'],'main:O-7')
+
+    def test_misread_without_two_read_neighbors_abstains(self):
+        rows = markers((100,'A',91),(140,'B',90),(180,'C',88),(220,'B',93))
+        self.assertEqual(guard_row_order(rows,30),['B'])
+        infer_rows_between(rows,30)
+        seat = assign_identity([200,205,30,30],7,rows,[],30)
+        self.assertEqual((seat['seat_id'],seat['reason']),(None,'row_letter_out_of_order'))
+        self.assertEqual(assign_identity([200,125,30,30],7,rows,[],30)['seat_id'],'main:B-7')
+
+    def test_two_rows_that_could_swap_both_abstain(self):
+        rows = markers((100,'A',91),(140,'B',90),(180,'D',88),(220,'C',93),(260,'E',92))
+        self.assertEqual(sorted(guard_row_order(rows,30)),['C','D'])
+        self.assertIsNone(assign_identity([200,165,30,30],7,rows,[],30)['seat_id'])
+        self.assertIsNone(assign_identity([200,205,30,30],7,rows,[],30)['seat_id'])
+
+    def test_skipped_letters_descending_rows_and_a_restart_after_a_gap_pass(self):
+        skipped = markers(*[(100+40*i,letter,90) for i,letter in enumerate('ABCDEFGHJK')])
+        descending = markers((100,'E',90),(140,'D',90),(180,'B',90),(220,'A',90))
+        restart = markers((100,'A',90),(140,'B',90),(180,'C',90),(400,'A',90),(440,'B',90))
+        for rows in (skipped,descending,restart):
+            self.assertEqual(guard_row_order(rows,30),[])
+            self.assertFalse(any(row.get('order_rejected') for row in rows))
+
+    def test_unread_row_does_not_split_a_section(self):
+        rows = markers((100,'A',90),(140,'B',90),(180,'',0),(220,'Z',90),(260,'D',90),(300,'E',90))
+        self.assertEqual(guard_row_order(rows,30),['Z'])
+
+
+def disc_plan():
+    """Gray cells, a pale-blue row marker and mint marks: a zone disc, a row disc, a frame and a swatch."""
+    image = Image.new('RGB',(400,200),'white'); draw = ImageDraw.Draw(image)
+    mint = (191,232,218)
+    for x in (150,183,216):
+        draw.rectangle((x,40,x+29,69),fill=(128,128,128))
+    draw.ellipse((300,40,327,67),fill=(224,231,250))
+    draw.ellipse((10,30,59,79),fill=mint); draw.rectangle((25,48,44,60),fill=(40,70,90))
+    draw.ellipse((70,40,97,67),fill=mint); draw.rectangle((80,46,86,61),fill=(40,70,90))
+    draw.rectangle((140,30,260,80),outline=mint,width=3)
+    draw.rectangle((20,150,37,167),fill=mint)
+    return image
+
+
+def mark(role, x, y, w, text, confidence=95, tint=(191,232,218), check=None):
+    """A read tinted mark; check is the resized read's text, the same as text by default."""
+    return {'role':role,'bbox_xywh_px':[x,y,w,w],'tint':list(tint),'text':text,'confidence':confidence,
+            'check_text':text if check is None else check}
+
+
+def pit(*names, cells=5):
+    """A zone disc 'OP' at x 0-50 and one row mark per name, each followed by a run of touching cells."""
+    marks = [mark('zone',0,40,50,'OP')]
+    boxes = []
+    for k,name in enumerate(names):
+        y = 37+30*k
+        marks.append(name if isinstance(name,dict) else mark('row',60,y,28,name))
+        boxes += [[100+33*i,y-1,30,30] for i in range(cells)]
+    return marks,boxes
+
+
+class ZoneMarkTests(unittest.TestCase):
+    def test_tinted_discs_are_marks_but_pale_markers_frames_and_swatches_are_not(self):
+        marks = detect_tinted_marks(disc_plan(),30)
+        self.assertEqual([(m['role'],m['bbox_xywh_px'][0]) for m in marks],[('zone',10),('row',70)])
+        for found in marks:
+            self.assertTrue(all(abs(a-b)<=3 for a,b in zip(found['tint'],(191,232,218))))
+
+    def test_label_mosaic_keeps_dark_text_on_a_light_mark(self):
+        with tempfile.TemporaryDirectory() as folder:
+            job = make_mosaics(disc_plan(),[[70,40,28,28]],'labels',Path(folder),18,('enlarged','resized'))[0][0]
+            with Image.open(job['image']) as main:
+                self.assertAlmostEqual(ink_size(main,job['tiles'][0]['tile'])[1],48,delta=3)
+
+    def test_each_row_mark_names_the_run_of_cells_beside_it(self):
+        marks,boxes = pit('1','2')
+        boxes.append([100+33*7,36,30,30])
+        cells,notes = zone_mark_rows(marks,boxes,30)
+        self.assertEqual(sorted((c['zone'],c['row']) for c in cells.values()),[('OP','1')]*5+[('OP','2')]*5)
+        self.assertNotIn(10,cells)
+        self.assertEqual(notes,[{'zone':'OP','row_marks':2,'rows':['1','2'],'cells':10,'status':'ok'}])
+
+    def test_unread_or_unordered_row_marks_leave_the_zone_unresolved(self):
+        for names,status in ((('1','?'),'unread_mark'),(('1','3','2'),'row_marks_out_of_order'),
+                             (('1','1'),'row_marks_out_of_order'),(('1','B'),'row_marks_out_of_order')):
+            marks,boxes = pit(*names)
+            cells,notes = zone_mark_rows(marks,boxes,30)
+            self.assertEqual((cells,notes[0]['status']),({},status))
+
+    def test_zone_name_needs_an_accepted_read_and_an_agreeing_resized_read(self):
+        self.assertEqual(read_mark(mark('zone',0,0,50,'OP',confidence=63,check='OP')),'OP')
+        self.assertIsNone(read_mark(mark('zone',0,0,50,'CP',confidence=63,check='OP')))
+        self.assertIsNone(read_mark(mark('zone',0,0,50,'OP',confidence=40,check='OP')))
+        self.assertIsNone(read_mark(mark('row',0,0,28,'12A')))
+
+    def test_unread_zone_name_or_another_tint_assigns_nothing(self):
+        marks,boxes = pit('1','2')
+        marks[0]['check_text'] = 'CP'
+        self.assertEqual(zone_mark_rows(marks,boxes,30)[0],{})
+        marks,boxes = pit('1',mark('row',60,67,28,'2',tint=(224,231,250)))
+        cells,_ = zone_mark_rows(marks,boxes,30)
+        self.assertEqual({c['row'] for c in cells.values()},{'1'})
+
+    def seats(self, boxes, numbers):
+        return [{'center_px':[x+w/2,y+h/2],'number':n,'seat_id':None,'block':None,'row':None,
+                 'row_source':None,'reason':'row_or_zone_unresolved'} for (x,y,w,h),n in zip(boxes,numbers)]
+
+    def test_zone_seats_get_ids_only_when_the_run_numbers_are_in_order(self):
+        marks,boxes = pit('1','2',cells=4)
+        cells,_ = zone_mark_rows(marks,boxes,30)
+        seats = zone_identities(self.seats(boxes,[1,2,3,4,1,2,4,3]),cells,[],30)
+        self.assertEqual([s['seat_id'] for s in seats[:4]],['OP:1-1','OP:1-2','OP:1-3','OP:1-4'])
+        self.assertEqual({s['row_source'] for s in seats[:4]},{'zone_mark'})
+        self.assertEqual({(s['seat_id'],s['reason']) for s in seats[4:]},{(None,'zone_row_sequence_broken')})
+
+    def test_zone_seat_also_claimed_by_a_row_letter_abstains(self):
+        marks,boxes = pit('1',cells=3)
+        cells,_ = zone_mark_rows(marks,boxes,30)
+        rows = [{'text':'A','confidence':95,'center_px':[400,51]}]
+        seats = zone_identities(self.seats(boxes,[1,2,3]),cells,rows,30)
+        self.assertEqual({(s['seat_id'],s['reason']) for s in seats},{(None,'conflicting_zone_and_row')})
 
 
 class ImageTests(unittest.TestCase):
