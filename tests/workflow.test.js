@@ -123,3 +123,14 @@ test('malformed request URLs get 400 and the server keeps answering',async()=>{
     assert.equal((await fetch(`${base}/api/health`)).status,200);
   }finally{await close();}
 });
+test('local mode refuses requests that came through a proxy',async()=>{
+  const {repository}=await fixture(),{base,close}=await listen(createApiHandler({repository}));
+  try {
+    assert.equal((await fetch(`${base}/api/v1/projects`)).status,200);
+    assert.equal((await (await fetch(`${base}/api/v1/auth`)).json()).authenticated,true);
+    for(const header of [{'X-Forwarded-For':'203.0.113.9'},{'X-Forwarded-Proto':'https'},{Forwarded:'for=203.0.113.9'},{Via:'1.1 proxy'}]) {
+      const response=await fetch(`${base}/api/v1/projects`,{headers:header});assert.equal(response.status,403);assert.equal((await response.json()).code,'AUTH_REQUIRED');
+      assert.equal((await fetch(`${base}/api/v1/auth`,{method:'POST',headers:{...header,'Content-Type':'application/json'},body:'{}'})).status,403);
+    }
+  }finally{await close();}
+});

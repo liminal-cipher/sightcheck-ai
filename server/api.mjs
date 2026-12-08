@@ -22,8 +22,10 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
       if(!pathname.startsWith('/api/')) return false;
       if(pathname==='/api/health' && req.method==='GET') {send(200,{ok:true,engineVersion:'0.3.0',storage:'filesystem',maxSeats:300,maxVenueSeats:5000,authMode:adminToken?'token':'local'});return true;}
       const isPublic=/^\/api\/v1\/publications\/[a-f0-9-]+(?:\/assets\/[a-f0-9-]+|\/metrics)?$/.test(pathname);
-      const host=new URL(`http://${req.headers.host || 'invalid'}`).hostname;
-      const local=isLoopback(req.socket.remoteAddress)&&['127.0.0.1','localhost','[::1]'].includes(host);
+      let host='';try {host=new URL(`http://${req.headers.host || 'invalid'}`).hostname;} catch {}
+      // A proxy on the same PC also connects from loopback, so a forwarded request is never local.
+      const proxied=Object.keys(req.headers).some(name=>name==='forwarded'||name==='via'||name.startsWith('x-forwarded-'));
+      const local=!proxied&&isLoopback(req.socket.remoteAddress)&&['127.0.0.1','localhost','[::1]'].includes(host);
       const cookies=Object.fromEntries((req.headers.cookie || '').split(';').map(p=>p.trim().split('=')));
       const session=sessions.get(cookies.sightcheck_session),bearer=(req.headers.authorization || '').replace(/^Bearer /,'');
       const authenticated=adminToken?(!!session&&session>Date.now())|| (!!bearer&&equal(bearer,adminToken)):local;
