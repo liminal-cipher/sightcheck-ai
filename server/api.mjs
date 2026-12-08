@@ -8,6 +8,8 @@ const isLoopback=value=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(value);
 const equal=(a,b)=>timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
 // Model, photo and conversion routes take up to 3 MiB; login and audience metrics only need a few KB.
 const SMALL_BODY=4*1024;
+// A 6 MiB seat plan picture is 8 MiB as base64, plus its name and sizes.
+const PLAN_BODY=9*1024*1024;
 async function body(req,limit=3*1024*1024) {
   if(!(req.headers['content-type'] || '').startsWith('application/json')) throw new ServiceError('application/json이 필요합니다.',415);
   const tooLarge=()=>new ServiceError(`요청은 ${limit>=1024*1024?`${limit/1024/1024}MB`:`${limit/1024}KB`} 이하여야 합니다.`,413);
@@ -83,6 +85,12 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
       if(pathname==='/api/v1/projects') {if(req.method==='GET')send(200,await repository.listProjects());else if(req.method==='POST')send(201,await repository.createProject(await body(req)));else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;}
       let match=pathname.match(/^\/api\/v1\/projects\/([a-f0-9-]+)(\/events)?$/);
       if(match) {if(!match[2]&&req.method==='GET')send(200,await repository.getProject(match[1]));else if(match[2]&&req.method==='POST')send(201,await repository.createEvent(match[1],await body(req)));else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;}
+      match=pathname.match(/^\/api\/v1\/events\/([a-f0-9-]+)\/plan-image$/);
+      if(match) {
+        if(req.method==='PUT')send(200,await repository.setPlanImage(match[1],await body(req,PLAN_BODY)));
+        else if(req.method==='DELETE')send(200,await repository.removePlanImage(match[1],await body(req,SMALL_BODY)));
+        else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;
+      }
       match=pathname.match(/^\/api\/v1\/events\/([a-f0-9-]+)(?:\/(evidence|reviews|publish|unpublish|stats))?$/);
       if(match) {
         const id=match[1],action=match[2];

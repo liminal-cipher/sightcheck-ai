@@ -4,9 +4,9 @@ import {randomUUID,createHash} from 'node:crypto';
 import {DEFAULT_MODEL,toVenueModel,validateModel} from '../src/model.js';
 
 export class ServiceError extends Error {
-  constructor(message,status=422,code='INVALID_INPUT') {super(message);this.status=status;this.code=code;}
+  constructor(message,status=422,code='INVALID_INPUT',field) {super(message);this.status=status;this.code=code;if(field) this.field=field;}
 }
-const fail = (message,status,code) => {throw new ServiceError(message,status,code);};
+const fail = (message,status,code,field) => {throw new ServiceError(message,status,code,field);};
 // src/model.js reports an invalid model with a plain Error; runtime failures are TypeError etc. or carry a system code.
 export const modelError = error => Object.getPrototypeOf(error)===Error.prototype && !('code' in error) ? new ServiceError(error.message) : error;
 const venueModel = input => {try {return toVenueModel(input);} catch(error) {throw modelError(error);}};
@@ -17,6 +17,10 @@ const text = (value,name,max=100) => {
 const now = () => new Date().toISOString();
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
 const LOCK_STALE_MS=10000,LOCK_WAIT_MS=15000,MAX_REVIEWS=1000;
+// A venue's original seat plan picture: dense, so it gets a larger limit than site photos.
+export const PLAN_IMAGE_MAX_BYTES=6*1024*1024;
+const PLAN_IMAGE_MAX_SIDE=20000,PLAN_NAME_MAX=120;
+const isImage = (kind,bytes) => kind==='jpeg'?bytes[0]===255&&bytes[1]===216&&bytes[2]===255:kind==='png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP';
 // A stopped publication keeps what old links (410), stats and history use; its model, photo
 // evidence and seat mapping copies are dropped so stopped snapshots stop piling up.
 const retire = p => {p.active=false;delete p.model;delete p.evidence;delete p.seatMapping;};
@@ -92,10 +96,11 @@ export class Repository {
   async transact(action) {
     const job=this.queue.then(async()=> {
       await this.lock();
-      // Files the action writes (photos) are removed again if the state is not committed.
-      const created=[];let committed=false;
+      // Files the action writes (photos) are removed again if the state is not committed;
+      // files it lists in `removed` (a replaced plan picture) only once the state is committed.
+      const created=[],removed=[];let committed=false;
       try {
-        const state=await this.load();const result=await action(state,created);
+        const state=await this.load();const result=await action(state,created,removed);
         const temporary=path.join(this.directory,`state-${randomUUID()}.tmp`);
         try {
           await writeDurable(temporary,JSON.stringify(state,null,2));
@@ -105,6 +110,8 @@ export class Repository {
         } finally {await rm(temporary,{force:true});}
         // Still under the lock, so no other process can have changed the file since the rename.
         const info=await stat(path.join(this.directory,'state.json'));this.cache={key:`${info.mtimeMs}:${info.size}:${info.ino}`,state};
+        // The new state no longer refers to these, so a file that cannot be removed is only an orphan.
+        await Promise.all(removed.map(file=>rm(file,{force:true}).catch(error=>console.error('더 이상 쓰지 않는 파일을 지우지 못했습니다.',error))));
         return structuredClone(result);
       } finally {
         if(!committed) await Promise.all(created.map(file=>rm(file,{force:true})));
@@ -165,8 +172,7 @@ export class Repository {
     const match=input.photoDataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
     if(!match) fail('JPEG·PNG·WebP 사진이 필요합니다.');
     const bytes=Buffer.from(match[2],'base64');
-    const valid=match[1]==='jpeg'?bytes[0]===255&&bytes[1]===216&&bytes[2]===255:match[1]==='png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP';
-    if(!valid || bytes.length<16 || bytes.length>1.5*1024*1024) fail('사진 파일 형식 또는 크기를 확인하세요.');
+    if(!isImage(match[1],bytes) || bytes.length<16 || bytes.length>1.5*1024*1024) fail('사진 파일 형식 또는 크기를 확인하세요.');
     if(!/^\d{4}-\d{2}-\d{2}$/.test(input.capturedAt || '') || !Number.isFinite(Date.parse(input.capturedAt))) fail('사진 촬영일을 입력하세요.');
     if(typeof input.eyeHeightM!=='number' || input.eyeHeightM<.9 || input.eyeHeightM>1.45) fail('촬영 눈높이는 0.9~1.45m여야 합니다.');
     const lens=text(input.lens,'렌즈·화각 조건',160),note=text(input.note,'촬영 조건 메모',500);
@@ -178,6 +184,49 @@ export class Repository {
     s.assets.push({id:assetId,filename:`${assetId}.${extension}`,mime:`image/${match[1]}`});event.evidence.push(evidence);
     return {...this.touch(project,event),evidence};
   });}
+  // The seat plan picture is for operators only: publish copies explicit fields and the public
+  // asset route serves only shared evidence photos, so it never reaches the audience. It bumps the
+  // revision like a photo upload, but touch() keeps the publication's stale flag: it is not geometry.
+  setPlanImage(id,input) {return this.transact(async (s,created,removed)=> {
+    const {project,event}=this.event(s,id);checkRevision(event,input.expectedRevision);
+    const value=input.dataUrl;
+    if(typeof value!=='string' || !value) fail('원본 도면 그림이 필요합니다.',422,'INVALID_INPUT','dataUrl');
+    const unreadable=()=>fail('원본 도면 그림을 읽지 못했습니다. 파일을 다시 선택하세요.',422,'INVALID_IMAGE','dataUrl');
+    const head=value.match(/^data:([^;,]*)(;base64)?,/);if(!head) unreadable();
+    const kind={'image/png':'png','image/jpeg':'jpeg','image/webp':'webp'}[head[1].toLowerCase()];
+    if(!kind) fail('원본 도면은 PNG·JPEG·WebP 그림만 올릴 수 있습니다.',415,'UNSUPPORTED_IMAGE','dataUrl');
+    const data=value.slice(head[0].length);
+    if(!head[2]) unreadable();
+    if(data.length%4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) unreadable();
+    if(data.length/4*3-(data.endsWith('==')?2:data.endsWith('=')?1:0)>PLAN_IMAGE_MAX_BYTES) fail(`원본 도면은 ${PLAN_IMAGE_MAX_BYTES/1024/1024}MB 이하 그림만 올릴 수 있습니다.`,413,'PLAN_IMAGE_TOO_LARGE','dataUrl');
+    const bytes=Buffer.from(data,'base64');
+    if(bytes.length<16 || !isImage(kind,bytes)) fail('그림 파일의 내용이 PNG·JPEG·WebP 형식과 맞지 않습니다.',422,'INVALID_IMAGE','dataUrl');
+    // Shown as text only; the stored file name is generated here.
+    const name=typeof input.name==='string'?input.name.replace(/[\u0000-\u001f\u007f]/g,'').trim():'';
+    if(!name || name.length>PLAN_NAME_MAX) fail(`도면 파일 이름을 1~${PLAN_NAME_MAX}자로 보내세요.`,422,'INVALID_INPUT','name');
+    const sides={};
+    for(const [field,label] of [['width','너비'],['height','높이']]) {
+      const side=input[field];if(side===undefined || side===null) continue;
+      if(!Number.isSafeInteger(side) || side<1 || side>PLAN_IMAGE_MAX_SIDE) fail(`그림 ${label}는 1~${PLAN_IMAGE_MAX_SIDE} 사이의 정수여야 합니다.`,422,'INVALID_INPUT',field);
+      sides[field]=side;
+    }
+    const assetId=randomUUID(),filename=`${assetId}.${kind==='jpeg'?'jpg':kind}`,file=path.join(this.directory,'assets',filename);
+    created.push(file);await writeDurable(file,bytes);
+    if(event.planImage) this.dropAsset(s,event.planImage.assetId,removed);
+    s.assets.push({id:assetId,filename,mime:`image/${kind}`});
+    event.planImage={assetId,name,mime:`image/${kind}`,bytes:bytes.length,...sides,uploadedAt:now()};
+    return this.touch(project,event);
+  });}
+  removePlanImage(id,input) {return this.transact((s,created,removed)=> {
+    const {project,event}=this.event(s,id);checkRevision(event,input.expectedRevision);
+    if(!event.planImage) fail('지울 원본 도면이 없습니다.',404,'NOT_FOUND');
+    this.dropAsset(s,event.planImage.assetId,removed);event.planImage=null;
+    return this.touch(project,event);
+  });}
+  dropAsset(s,id,removed) {
+    const index=s.assets.findIndex(a=>a.id===id);if(index<0) return;
+    removed.push(path.join(this.directory,'assets',s.assets[index].filename));s.assets.splice(index,1);
+  }
   addReview(id,input) {return this.transact(s=> {
     const {project,event}=this.event(s,id);checkRevision(event,input.expectedRevision);
     if(event.reviews.length>=MAX_REVIEWS) fail(`공연당 현장 대조 기록 한도는 ${MAX_REVIEWS}개입니다.`);
