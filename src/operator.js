@@ -967,7 +967,7 @@ async function handleClick(event) {
     if (el.dataset.eventId) { if (el.dataset.eventId !== state.event?.id) await loadProject(state.project.id, el.dataset.eventId); else { state.menu = null; renderMenu(); } return; }
     if (el.dataset.projectId) { await loadProject(el.dataset.projectId); return; }
     if (el.dataset.seat) {
-      const mode = el.dataset.seatMode, label = el.dataset.seat;
+      const mode = el.dataset.seatMode, label = el.dataset.seat, focused = document.activeElement === el;
       if (mode === 'preview' || mode === 'review') {
         captureForms(); state.selectedSeat = label;
         // A seat pick means "show me this seat", so leave the overview camera.
@@ -980,6 +980,8 @@ async function handleClick(event) {
         captureForms(); if (!draft().pending.has('floor-form') || !selection('floor').size) { draft().pending.delete('floor-form'); forgetFields('seat-floor'); }
         renderEditor({ capture: false });
       } else if (mode === 'publish') { toggleSeats(selection('publish'), [label]); renderEditor(); }
+      // The map is drawn anew, so keyboard focus moves to the same seat's new button.
+      if (focused) document.querySelector(`#seat-map [data-seat="${CSS.escape(label)}"]`)?.focus();
       return;
     }
     if (el.dataset.obstacle || el.dataset.target) {
