@@ -729,12 +729,14 @@ async function mutation(run, success = '') {
   } finally { state.busy = false; renderEditor({ capture: false }); }
   return ok;
 }
-async function saveDraft() {
+// Saves the draft, or another model in its place (an import), which then
+// becomes the draft only once the server has accepted it.
+async function saveDraft(model = draft().model) {
   const d = draft();
   if (d.conflict) throw new Error(`${CONFLICT_TITLE}. 최신 내용을 불러온 뒤 다시 저장해 주세요.`);
   // Typed-but-unsaved values in other forms stay marked as unsaved after this save.
   const pending = new Set(d.pending);
-  const result = await api(`/events/${pathId(state.event.id)}`, { method: 'PATCH', body: { expectedRevision: state.event.revision, model: d.model, name: d.name, sessionLabel: d.sessionLabel } });
+  const result = await api(`/events/${pathId(state.event.id)}`, { method: 'PATCH', body: { expectedRevision: state.event.revision, model, name: d.name, sessionLabel: d.sessionLabel } });
   await acceptEvent(result.event, { replaceDraft: true });
   draft().pending = pending;
 }
@@ -881,9 +883,16 @@ async function handleSubmit(event) {
       if (file?.size > 5_000_000) throw new Error('모델 파일은 5MB 이하로 골라 주세요.');
       const source = file ? await file.text() : text;
       let model; try { model = JSON.parse(source); } catch { throw new Error('모델 내용을 읽지 못했어요. 쉼표와 괄호를 확인해 주세요.'); }
-      applyModel(model);
-      state.targetId = draft().model.activeTargetId || ''; state.obstacleId = ''; state.selectedSeat = seats()[0]?.label || '';
-      if (await mutation(saveDraft, '도면을 불러와 저장했어요. 3D로 확인해 주세요.')) closeDialog();
+      // The draft keeps its model and picks until the save succeeds, so a failed
+      // import leaves nothing half-applied.
+      const imported = Model.validateModel(model);
+      const ok = await mutation(async () => {
+        await saveDraft(imported);
+        // Typing and unsaved flags for the old seats and obstacles no longer apply.
+        forgetShow(state.event.id, ['space', 'layout']); draft().pending.clear();
+        state.targetId = draft().model.activeTargetId || ''; state.obstacleId = ''; state.selectedSeat = seats()[0]?.label || '';
+      }, '도면을 불러와 저장했어요. 3D로 확인해 주세요.');
+      if (ok) closeDialog();
     } else if (id === 'evidence-form') {
       ensureSaved();
       const photo = photoDraft();
