@@ -1,2 +1,9 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff"><title>시야체크 · 좌석 시야 미리보기</title><link rel="icon" href="/favicon.svg"></head><body><div id="app"></div><script type="module" src="/src/public-viewer.js"></script></body></html>
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff"><title>시야체크 · 좌석 시야 미리보기</title><link rel="icon" href="/favicon.svg"></head><body><div id="app">
+<!-- The widget's frame is in the page, so its loading state shows while the 3D script (about 600 KB) is still on its way. -->
+<article class="widget" aria-label="좌석 시야 미리보기">
+  <header class="widget-header"><h1 id="title">시야 미리보기</h1><span class="brand">SIGHTCHECK</span></header>
+  <div id="view" class="view"><div id="scene" class="scene" hidden></div><div id="labels" class="labels" aria-hidden="true"></div><div id="view-content"><div class="view-panel"><h2>시야를 불러오고 있어요</h2></div></div></div>
+  <div id="details" aria-live="polite"></div>
+</article>
+</div><script type="module" src="/src/public-viewer.js"></script></body></html>

@@ -38,11 +38,7 @@ const analysis = index => {
 };
 const photoFor = index => publication.evidence.find(e => e.seatLabel === seats[index].label && e.targetId === targetId && e.assetId);
 
-app.innerHTML = `<article class="widget" aria-label="좌석 시야 미리보기">
-  <header class="widget-header"><h1 id="title">시야 미리보기</h1><span class="brand">SIGHTCHECK</span></header>
-  <div id="view" class="view"><div id="scene" class="scene" hidden></div><div id="labels" class="labels" aria-hidden="true"></div><div id="view-content"></div></div>
-  <div id="details" aria-live="polite"></div>
-</article>`;
+// The widget's frame (header, view, details) is static markup in viewer.html.
 const $ = id => document.getElementById(id);
 
 const panel = (title, message, action = '') => `<div class="view-panel"><h2>${esc(title)}</h2>${message ? `<p>${esc(message)}</p>` : ''}${action}</div>`;
