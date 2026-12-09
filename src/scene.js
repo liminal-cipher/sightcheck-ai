@@ -11,6 +11,7 @@ import { getSeats, getObstacles, eyePosition, analyzeSightline, getTarget, targe
 // 02 배치 step gets a white (color/on-overlay) outline, as in Figma frame "02 배치".
 const color = { seat: '#5c5c5e', selected: '#b0122c', compared: '#0e6b75', wood: '#55403a', dark: '#171820', rail: '#343b47', backdrop: '#2a2a2d', outline: '#ffffff' };
 const OUTLINE_PX = 1.5;
+const BOX_TILE = 5;
 
 // The color of seat `id` in a view. While comparing, seat A (`selected`, the
 // remembered seat) is teal and seat B (`comparison`, the booking page's
@@ -151,6 +152,27 @@ export class VenueViewer {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
     mesh.position.set(...position); parent.add(mesh); return mesh;
   }
+  // Many boxes with one material, drawn as InstancedMeshes of one unit box,
+  // each instance scaled to `size` and moved to `position`. One mesh per
+  // BOX_TILE × BOX_TILE m floor tile keeps frustum culling useful: a seat
+  // camera skips the tiles behind it. Returns the group holding the tiles.
+  boxes(parent, items, material, name) {
+    const group = new THREE.Group(); group.name = name; parent.add(group);
+    const tiles = new Map();
+    for (const item of items) {
+      const key = `${Math.floor(item[1][0] / BOX_TILE)},${Math.floor(item[1][2] / BOX_TILE)}`;
+      if (!tiles.has(key)) tiles.set(key, []);
+      tiles.get(key).push(item);
+    }
+    const geometry = new THREE.BoxGeometry(1, 1, 1);
+    const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), rotation = new THREE.Quaternion(), scale = new THREE.Vector3();
+    for (const tile of tiles.values()) {
+      const mesh = new THREE.InstancedMesh(geometry, material, tile.length);
+      tile.forEach(([size, at], i) => mesh.setMatrixAt(i, matrix.compose(position.set(...at), rotation, scale.set(...size))));
+      mesh.computeBoundingSphere(); group.add(mesh);
+    }
+    return group;
+  }
   cylinder(parent, radius, height, position, material, segments = 20) {
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, segments), material);
     mesh.position.set(...position); parent.add(mesh); return mesh;
@@ -180,7 +202,7 @@ export class VenueViewer {
     this.box(root, [venueWidth, 0.24, endZ + 6], [0, -0.13, (endZ - 6) / 2], floor);
     if (model.schemaVersion === 2) {
       // Row platforms are a stylized visual envelope, not unmeasured architectural reconstruction.
-      for (const seat of this.seats) this.box(root, [0.85, Math.max(0.08,seat.floor), 1.1], [seat.x,seat.floor/2-0.04,seat.z], floor);
+      this.boxes(root, this.seats.map(seat => [[0.85, Math.max(0.08,seat.floor), 1.1], [seat.x,seat.floor/2-0.04,seat.z]]), floor, 'platforms');
     } else {
     this.box(root, [venueWidth, model.balconyHeight, endZ - railZ + 0.7], [0, model.balconyHeight / 2 - 0.05, (railZ + endZ) / 2], floor);
     for (const row of [1, 3]) {
@@ -246,9 +268,8 @@ export class VenueViewer {
       this.box(root,[maxX-minX,maxY,.2],[(minX+maxX)/2,maxY/2,minZ],wall);
     }
     // These platforms are a visual envelope; only registered obstacles decide occlusion.
-    for(const s of this.seats) {
-      if(s.floor>0)this.box(root,[1,Math.max(.08,s.floor),1.25],[s.x,s.floor/2-.04,s.z],this.material('#333335'));
-    }
+    const platforms=this.seats.filter(s=>s.floor>0).map(s=>[[1,Math.max(.08,s.floor),1.25],[s.x,s.floor/2-.04,s.z]]);
+    if(platforms.length)this.boxes(root,platforms,this.material('#333335'),'platforms');
     // Targets are plain flat planes (no painted text): the widget names what
     // blocks the view in HTML, which stays sharp at any size.
     for(const t of model.targets) {
