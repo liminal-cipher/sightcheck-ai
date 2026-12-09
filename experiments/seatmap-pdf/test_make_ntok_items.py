@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,9 +9,9 @@ from PIL import Image
 
 from claude_preread import image_tokens
 from make_blind_review import PAGE
-from make_ntok_items import (API_LONG_EDGE, API_MAX_TOKENS, CROP_MARGIN_PITCHES, ROW_HINT, ZONE_HINT,
-                             context_scale, draw_quotas, draw_sample, enlargement, haeorum_stratum,
-                             haneul_stratum, write_crop, write_sheet)
+from make_ntok_items import (API_LONG_EDGE, API_MAX_TOKENS, CROP_MARGIN_PITCHES, N10_DIGIT_HEIGHT, ROW_HINT,
+                             ZONE_HINT, context_scale, draw_quotas, draw_sample, enlarged_items, enlargement,
+                             haeorum_stratum, haneul_stratum, write_crop, write_sheet)
 
 
 def cell(cid, floor=1, **extra):
@@ -33,6 +34,20 @@ class GeometryTest(unittest.TestCase):
         self.assertAlmostEqual(enlargement(7), 18/7)
         self.assertEqual(enlargement(18), 1.0)
         self.assertEqual(enlargement(40), 1.0)
+
+    def test_n10_crops_use_the_larger_target_and_n4_contexts(self):
+        self.assertAlmostEqual(enlargement(7, N10_DIGIT_HEIGHT), 36/7)
+        image = Image.new('RGB', (300, 300), 'white')
+        cells = [{'cell_id': 'b-0001', 'bbox_px': [140, 140, 160, 155]}]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            items = enlarged_items('haneul', folder, image, cells, 23, 7, 36, {'haneul--b-0001': 'contexts/c.png'})
+            self.assertEqual(items, [{'sample_id': 'haneul--b-0001', 'context': 'contexts/c.png',
+                                      'crop': 'crops-x36/haneul--b-0001.png'}])
+            with Image.open(folder/items[0]['crop']) as crop:
+                margin = CROP_MARGIN_PITCHES*23
+                expected = round((math.ceil(160 + margin) - math.floor(140 - margin))*36/7)
+                self.assertEqual(crop.width, expected)
 
     def test_margin_keeps_first_venue_pitch_count(self):
         self.assertAlmostEqual(CROP_MARGIN_PITCHES*39, 100)

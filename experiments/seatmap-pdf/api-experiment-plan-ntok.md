@@ -337,3 +337,71 @@ $da = 'experiments/seatmap-pdf/output/ntok-api/dalorum'
 & $seatmapPython experiments/seatmap-pdf/score_label_readings.py "$da/api-sonnet-high-labels-r2" --compare-with "$da/api-sonnet-high-labels" --suggestions "$da/api-sonnet-high-labels-r2/glyph-names.model-suggested.csv"
 & $seatmapPython experiments/seatmap-pdf/score_label_readings.py "$da/api-opus-high-labels" --compare-with "$da/api-sonnet-high-labels" --suggestions "$da/api-opus-high-labels/glyph-names.model-suggested.csv"
 ```
+
+### N8 해오름 전체를 Opus로 (모델 사이 불일치로 오류 찾기)
+
+- **질문**: 사람 정답 없이, 두 모델(Sonnet N1, Opus N8)이 다르게 읽은 칸이 오류 후보를 찾는 데 쓸모가 있는가? 다른 칸은 몇 개이고, 행 조각 구조 검사는 그중 어느 쪽을 가리키는가?
+- **입력**: N1과 같은 1,209칸, 같은 이미지(`items-n1.json`). 새로 그리지 않는다.
+- **조건**: 모델만 Opus 5.5(`claude-opus-5-5`)로 바꾼다. 나머지는 고정 조건 그대로. 실행 이름 `n8-opus-high`.
+- **지표** (`score_ntok_readings.py all`):
+  1. 답 없음 비율, 확신 분포, 행 조각 구조 검사(N1과 같은 지표).
+  2. N1과의 칸 단위 일치(같음 / 다름 / 한쪽만 답 / 둘 다 답 없음).
+  3. 둘 다 읽었는데 번호가 다른 칸마다 구조 검사 경고가 어느 쪽 답에 붙는지: N8만 / N1만 / 둘 다 / 둘 다 아님(`differ_vs_n1-sonnet-high_segment_flags`). 같은 방식으로 각 실행과 로컬 OCR을 비교한다(`differ_vs_local_ocr_segment_flags`). 이 집계는 1차 실행(N1, N2)에도 같이 나온다.
+  4. N2와 N1의 차이(같은 모델의 반복)와 나란히 적는다. 모델 사이 차이가 반복 차이보다 많은지 본다.
+- **눈여겨볼 결과**: 두 모델이 둘 다 읽었는데 다른 칸. 그중 구조 검사가 어느 쪽도 가리키지 않는 칸(구조로 설명되지 않는 불일치). 두 모델이 같은 번호를 읽었는데 구조 검사 경고가 붙는 칸(같은 방식으로 틀렸을 수 있는 칸).
+- **한계**: 두 모델이 같은 답을 내도 정답이라는 뜻은 아니다. 구조 경고도 오류의 증거가 아니라 후보다. 사람 블라인드 표기가 생기면 이 후보가 실제 오류였는지 확인할 수 있다(`human` 모드가 N8도 채점한다).
+- **비용**: 약 $10.79 (입력 약 4.49M 토큰 × $2/M, 출력 150 × 1,209 × $10/M). `plan` 상한 $13.88(`--assume-output-tokens 500`). 제출 상한 `--max-cost 14`.
+
+### N9 Haiku를 전체 칸에 (가장 싼 모델로 충분한가)
+
+- **질문**: Haiku 5.5는 Sonnet·Opus와 같은 번호를 얼마나 읽는가? 비용은 Sonnet의 약 1/20이다. 이 비용 차이를 쓸 만한 일치인가?
+- **입력**: 해오름 1,209칸(`items-n1.json`, N9a)과 하늘 494칸(`items-n4.json`, N9b). 각각 N1, N4와 같은 이미지.
+- **조건**: 모델만 Haiku 5.5(`claude-haiku-5-5`). 나머지는 고정 조건 그대로. 실행 이름은 두 도면 모두 `n9-haiku-high`(폴더가 다르다).
+- **지표**:
+  - 해오름: 답 없음 비율, 구조 검사, N1(Sonnet)·N8(Opus)과 각각의 칸 단위 일치, 다른 칸의 구조 경고 쪽.
+  - 하늘: 답 없음 비율, N4 Sonnet·N4 Opus와 각각의 칸 단위 일치, OCR 채택 73칸에서 OCR과의 일치.
+  - 실행별 실제 비용(입력·출력 토큰)과, 같은 칸을 읽은 Sonnet 실행의 실제 비용의 비.
+- **눈여겨볼 결과**: N7(150칸)에서 본 Haiku의 일치가 전체 칸에서도 비슷한지. Haiku만 다르게 읽은 칸이 구조 검사에 걸리는지. 하늘의 작은 숫자에서 답 없음이나 불일치가 Sonnet보다 많은지.
+- **한계**: 첫 공연장에서 Haiku는 반복할 때 답이 바뀌었다. 한 번의 실행이라 이 흔들림은 재지 않는다.
+- **비용**: N9a 약 $0.27, N9b 약 $0.17. `plan` 상한 $0.35, $0.20. 제출 상한 `--max-cost` 0.5, 0.3.
+
+### N10 하늘 조각을 더 크게 (숫자 36 px)
+
+- **질문**: 7 px 숫자를 18 px가 아니라 36 px로 키운 조각을 주면 판독이 달라지는가? 원본 정보는 같고 크기만 다르다.
+- **입력**: N4와 같은 494칸, 같은 도면 전체 이미지. 확대 조각만 36/7배(약 5.14배, LANCZOS)로 새로 그렸다(`make_ntok_items.py haneul --n10` → `items-n10.json`, `crops-x36/`, 약 674~715 px). 여백·빨간 사각형 그리기는 N4와 같다. 회전하지 않는다.
+- **조건**: Sonnet 5.5 `high`, 고정 조건 그대로. 실행 이름 `n10-sonnet-high-x36`.
+- **지표**: 답 없음 비율. N4 Sonnet과의 칸 단위 일치. 이 차이를 N4b(같은 조건의 반복)와 N4 Sonnet의 차이와 나란히 적는다. OCR 채택 73칸에서 OCR과의 일치.
+- **눈여겨볼 결과**: N4와 다른 칸이 N4b 기준선보다 많은지. 답 없음이 줄거나 느는지.
+- **한계**: 업스케일은 정보를 더하지 않는다. 차이가 나도 모델이 큰 이미지를 다르게 처리한다는 뜻이지, 더 정확하다는 뜻은 아니다(사람 표기 전까지).
+- **비용**: 약 $3.56. `plan` 상한 $4.19. 제출 상한 `--max-cost 4.5`.
+
+### N8~N10 예산과 순서
+
+| 순서 | 실험 | 도면 | 실행 | 모델 | 항목 | 추정 (Batch) | `plan` 상한 (출력 500) | `--max-cost` |
+| ---: | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | N8 | 해오름 | `n8-opus-high` | Opus | 1,209 | $10.79 | $13.88 | 14 |
+| 2 | N9a | 해오름 | `n9-haiku-high` | Haiku | 1,209 | $0.27 | $0.35 | 0.5 |
+| 3 | N9b | 하늘 | `n9-haiku-high` | Haiku | 494 | $0.17 | $0.20 | 0.3 |
+| 4 | N10 | 하늘 | `n10-sonnet-high-x36` | Sonnet | 494 | $3.56 | $4.19 | 4.5 |
+| | 합계 | | | | 3,406 | $14.79 | $18.62 | 19.3 |
+
+- 추정 방식은 1차 계획과 같다(시각 토큰 + 항목당 1,057 토큰, 출력 150 토큰).
+- 위 예산 규칙을 따른다. 제출 직전에 "collect한 실행의 실제 비용 + 아직 collect하지 않은 실행(N11 포함)의 `--max-cost`"를 다시 계산한다. 넣었을 때 $75를 넘으면 그 실행과 뒤의 실행은 제출하지 않는다. 빼는 순서는 뒤에서부터다: N10 → N9b → N9a → N8.
+- 이 규칙은 비용만 본다. 1차 실행의 판독 결과로 N8~N10을 고르거나 빼지 않는다.
+- 네 실행 모두 2026-12-09에 `plan`(API 키 없이, 보낸 것 없음)을 돌려 `run.json`을 고정했다.
+
+### N8~N10 작성 시점
+
+이 절은 1차 실행 13개를 제출하는 동안, 1차 실행 결과를 하나도 `collect`하기 전에 썼다. 1차 판독 결과는 보지 않았다. 이미 알고 있던 것은 1단계의 로컬 OCR 집계(해오름 1,204/1,209 채택, `11`→`1` 오독; 하늘 73/494 채택)와 검출 수뿐이다. N10 조각은 그리기 확인을 위해 한 장(입력 이미지)을 눈으로 보았다.
+
+```powershell
+$he = 'experiments/seatmap-pdf/output/ntok-api/haeorum'
+$hn = 'experiments/seatmap-pdf/output/ntok-api/haneul'
+& $seatmapPython experiments/seatmap-pdf/make_ntok_items.py haneul --n10   # API 없음, 이미 실행함
+& $seatmapPython experiments/seatmap-pdf/claude_preread.py submit --name n8-opus-high --model opus --effort high --output-dir $he --cells "$he/items-n1.json" --assume-output-tokens 500 --max-cost 14
+& $seatmapPython experiments/seatmap-pdf/claude_preread.py submit --name n9-haiku-high --model haiku --effort high --output-dir $he --cells "$he/items-n1.json" --assume-output-tokens 500 --max-cost 0.5
+& $seatmapPython experiments/seatmap-pdf/claude_preread.py submit --name n9-haiku-high --model haiku --effort high --output-dir $hn --cells "$hn/items-n4.json" --assume-output-tokens 500 --max-cost 0.3
+& $seatmapPython experiments/seatmap-pdf/claude_preread.py submit --name n10-sonnet-high-x36 --model sonnet --effort high --output-dir $hn --cells "$hn/items-n10.json" --assume-output-tokens 500 --max-cost 4.5
+# 실행마다 collect 뒤 채점 (API 없음)
+& $seatmapPython experiments/seatmap-pdf/score_ntok_readings.py all
+```

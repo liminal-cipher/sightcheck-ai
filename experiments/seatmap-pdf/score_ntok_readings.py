@@ -27,7 +27,8 @@ from check_seatmap import check
 from compare_readings import load_model
 from ntok_raster import OUT
 
-# Run folder (under <output-dir>/<plan>/) for each run in the plan, and the run each is compared with.
+# Run folder (under <output-dir>/<plan>/) for each run in the plan, and the runs each is compared with
+# (a compared run must come earlier). N8-N10 are the addendum ("추가 실행") runs.
 RUNS = {
     'haeorum': {
         'n1-sonnet-high': None, 'n2-sonnet-high-r2': 'n1-sonnet-high',
@@ -35,9 +36,16 @@ RUNS = {
         'n5-sonnet-high-h14': 'n1-sonnet-high', 'n5-sonnet-high-h18': 'n1-sonnet-high',
         'n6-sonnet-high-p1': 'n1-sonnet-high', 'n6-sonnet-high-p2': 'n1-sonnet-high',
         'n7-haiku-high': 'n1-sonnet-high', 'n7-opus-high': 'n1-sonnet-high',
+        'n8-opus-high': 'n1-sonnet-high', 'n9-haiku-high': ('n1-sonnet-high', 'n8-opus-high'),
     },
-    'haneul': {'n4-sonnet-high': None, 'n4-opus-high': 'n4-sonnet-high', 'n4-sonnet-high-r2': 'n4-sonnet-high'},
+    'haneul': {'n4-sonnet-high': None, 'n4-opus-high': 'n4-sonnet-high', 'n4-sonnet-high-r2': 'n4-sonnet-high',
+               'n9-haiku-high': ('n4-sonnet-high', 'n4-opus-high'), 'n10-sonnet-high-x36': 'n4-sonnet-high'},
 }
+
+
+def bases_of(value):
+    """RUNS value (None, one run name or a tuple of names) as a tuple."""
+    return () if value is None else (value,) if isinstance(value, str) else tuple(value)
 
 
 def number_of(reading):
@@ -88,6 +96,31 @@ def segment_check(cells, numbers, pitch):
 
     numbers maps cell_id -> number or None. Cells outside a segment are not checked.
     """
+    return run_segment_check(cells, numbers, pitch)[0]
+
+
+def flagged_cells(cells, numbers, pitch):
+    """Cell IDs the segment check flags for a reason other than being unread."""
+    return run_segment_check(cells, numbers, pitch)[1]
+
+
+def disagreement_flags(ids, a, b, flags_a, flags_b):
+    """Where two readers both read a cell but give different numbers, which side the segment check flags.
+
+    Neither flag is proof of an error; this only shows whether the row structure points at one reader.
+    """
+    out = Counter()
+    for i in ids:
+        if a.get(i) is None or b.get(i) is None or a[i] == b[i]:
+            continue
+        fa, fb = i in flags_a, i in flags_b
+        out['both_flagged' if fa and fb else 'only_a_flagged' if fa else 'only_b_flagged' if fb
+            else 'neither_flagged'] += 1
+    return {'differ': sum(out.values()),
+            **{k: out[k] for k in ('only_a_flagged', 'only_b_flagged', 'both_flagged', 'neither_flagged')}}
+
+
+def run_segment_check(cells, numbers, pitch):
     seats, readings = [], {}
     for c in cells:
         if 'segment' not in c:
@@ -99,12 +132,13 @@ def segment_check(cells, numbers, pitch):
                                       'number': numbers[c['cell_id']]}
     result = check(seats, readings, pitch)
     summary = result['summary']
+    flagged = {c for c, f in result['flags'].items() if set(f) - {'unread'}}
     return {'checked_cells': len(seats), 'read_in_segments': len(readings),
-            'flagged_cells': sum(1 for f in result['flags'].values() if set(f) - {'unread'}),
+            'flagged_cells': len(flagged),
             'by_reason': {k: v for k, v in summary['by_reason'].items() if k != 'unread'},
             'segments_with_duplicate_numbers': len({readings[c]['zone'] for c, f in result['flags'].items()
                                                     if 'duplicate_id' in f}),
-            'segments_with_missing_numbers': summary['rows_with_missing_numbers']}
+            'segments_with_missing_numbers': summary['rows_with_missing_numbers']}, flagged
 
 
 def load_ocr(folder):
@@ -139,7 +173,10 @@ def score_plan(plan, out=OUT):
         report['local_ocr'] = {'accepted': sum(ocr.get(i) is not None for i in all_ids), 'cells': len(all_ids)}
         if plan == 'haeorum':
             report['local_ocr']['segment_check'] = segment_check(meta['cells'], ocr, meta['pitch_px'])
-    numbers = {}
+    numbers, flags = {}, {}
+    full = lambda ids: plan == 'haeorum' and len(ids) == len(meta['cells'])
+    if ocr is not None and plan == 'haeorum':
+        flags['local_ocr'] = flagged_cells(meta['cells'], ocr, meta['pitch_px'])
     for name, base in RUNS[plan].items():
         run_dir = folder/name
         if not (run_dir/'result-01.json').exists():
@@ -147,13 +184,21 @@ def score_plan(plan, out=OUT):
         ids = run_ids(run_dir, plan)
         numbers[name], readings = run_numbers(run_dir, plan)
         entry = {'items': len(ids), 'answers': read_share(ids, {i: readings.get(i) for i in ids if i in readings})}
-        if base and base in numbers:
-            entry['vs_' + base] = agreement(ids, numbers[name], numbers[base])
+        if full(ids):
+            entry['segment_check'], flags[name] = run_segment_check(meta['cells'], numbers[name], meta['pitch_px'])
+        for b in bases_of(base):
+            if b in numbers:
+                entry['vs_' + b] = agreement(ids, numbers[name], numbers[b])
+                if name in flags and b in flags:
+                    # Cells two full runs read differently: does the row structure point at one of them?
+                    entry[f'differ_vs_{b}_segment_flags'] = disagreement_flags(
+                        ids, numbers[name], numbers[b], flags[name], flags[b])
         if ocr is not None:
             accepted = [i for i in ids if ocr.get(i) is not None]
             entry['vs_local_ocr_where_accepted'] = agreement(accepted, numbers[name], ocr)
-        if plan == 'haeorum' and len(ids) == len(meta['cells']):
-            entry['segment_check'] = segment_check(meta['cells'], numbers[name], meta['pitch_px'])
+            if name in flags:
+                entry['differ_vs_local_ocr_segment_flags'] = disagreement_flags(
+                    accepted, numbers[name], ocr, flags[name], flags['local_ocr'])
         report['runs'][name] = entry
     sample = folder/'sample-150.json'
     if plan == 'haeorum' and sample.exists() and {'n1-sonnet-high', 'n2-sonnet-high-r2'} <= set(numbers):

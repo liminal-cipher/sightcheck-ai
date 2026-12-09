@@ -15,6 +15,8 @@ haeorum
 haneul
   items-n4.json            every number box, enlarged to 18 px digits (N4)
   blind-review.html        40 boxes for prediction-blind human labels
+  items-n10.json           (--n10, addendum) the N4 boxes with crops enlarged to
+                           N10_DIGIT_HEIGHT px digits; same context images
 
 Images are drawn the way the first venue's were (run_experiment.jpeg_context
 and write_seat_crop), with three documented differences:
@@ -51,6 +53,8 @@ API_LONG_EDGE, API_MAX_TOKENS = 2576, 4784
 FIRST_VENUE_PITCH_PX = 39
 CROP_MARGIN_PITCHES = SEAT_CROP_PADDING['px']/FIRST_VENUE_PITCH_PX
 N5_HEIGHTS = (7, 10, 14, 18)
+# Addendum N10: Haneul crops enlarged to this digit height instead of 18 px.
+N10_DIGIT_HEIGHT = 36
 SAMPLE_SEED, SAMPLE_PER_FLOOR = 20261210, 50
 BLIND_SEEDS = {'haeorum': 20261211, 'haneul': 20261212}
 # Purposive quotas, by position only (never by a reading). See api-experiment-plan-ntok.md.
@@ -139,6 +143,39 @@ def scaled_items(plan, folder, rgb, cells, pitch, digit_height, height, context_
         write_crop(copy, [v*s for v in cell['bbox_px']], CROP_MARGIN_PITCHES*pitch*s, enlargement(height), folder/crop)
         items.append({'sample_id': sid, 'context': context_of[sid], 'crop': crop})
     return items
+
+
+def enlarged_items(plan, folder, rgb, cells, pitch, digit_height, target, context_of):
+    """Crops enlarged so the median digit is `target` px tall instead of 18 px (N10); contexts reused."""
+    sub = folder/f'crops-x{target:02d}'
+    sub.mkdir(exist_ok=True)
+    margin, factor = CROP_MARGIN_PITCHES*pitch, enlargement(digit_height, target)
+    items = []
+    for cell in cells:
+        sid = sample_id(plan, cell)
+        crop = f'crops-x{target:02d}/{sid}.png'
+        if not (folder/crop).exists():
+            write_crop(rgb, cell['bbox_px'], margin, factor, folder/crop)
+        items.append({'sample_id': sid, 'context': context_of[sid], 'crop': crop})
+    return items
+
+
+def build_n10(out=OUT, target=N10_DIGIT_HEIGHT):
+    """Addendum N10: Haneul items with crops enlarged to `target` px digits, same contexts as N4."""
+    folder = out/'haneul'
+    meta = json.loads((folder/'cells.json').read_text(encoding='utf-8'))
+    rgb, sha = load_plan('haneul', out)
+    if sha != meta['source_sha256']:
+        raise ValueError('plan.jpg differs from the one cells.json was built from')
+    n4 = json.loads((folder/'items-n4.json').read_text(encoding='utf-8'))['samples']
+    context_of = {it['sample_id']: it['context'] for it in n4}
+    items = enlarged_items('haneul', folder, rgb, meta['cells'], meta['pitch_px'], meta['digit_height_px'],
+                           target, context_of)
+    if [it['sample_id'] for it in items] != [it['sample_id'] for it in n4]:
+        raise ValueError('N10 items differ from N4 items')
+    (folder/f'items-n10.json').write_text(json.dumps({'samples': items}, indent=1), encoding='utf-8')
+    return {'plan': 'haneul', 'items': len(items), 'digit_height_px': meta['digit_height_px'],
+            'target_digit_px': target, 'crop_enlargement': enlargement(meta['digit_height_px'], target)}
 
 
 def draw_sample(cells, per_floor=SAMPLE_PER_FLOOR, seed=SAMPLE_SEED):
@@ -272,7 +309,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('plan', choices=['haeorum', 'haneul'])
     parser.add_argument('--output-dir', type=Path, default=OUT)
+    parser.add_argument('--n10', action='store_true',
+                        help=f'Haneul only: write items-n10.json with {N10_DIGIT_HEIGHT} px digit crops '
+                             '(needs items-n4.json)')
     args = parser.parse_args()
+    if args.n10:
+        if args.plan != 'haneul':
+            raise SystemExit('--n10 is for haneul')
+        print(json.dumps(build_n10(args.output_dir), indent=1))
+        return
     print(json.dumps(build(args.plan, args.output_dir), indent=1))
 
 

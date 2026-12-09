@@ -3,7 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from score_ntok_readings import agreement, number_of, read_share, score_human, score_plan, segment_check
+from score_ntok_readings import (agreement, bases_of, disagreement_flags, flagged_cells, number_of, read_share,
+                                 score_human, score_plan, segment_check)
 
 
 def reading(number, is_seat='yes', confidence='high'):
@@ -55,6 +56,21 @@ class SegmentTest(unittest.TestCase):
         out = segment_check(self.cells, {'c0': '1', 'c1': '2', 'c2': None, 'c3': '4', 'c4': '5'}, 94)
         self.assertEqual((out['read_in_segments'], out['flagged_cells']), (4, 0))
 
+    def test_disagreement_flags_show_which_reader_the_structure_points_at(self):
+        good = {f'c{k}': str(k + 1) for k in range(5)}
+        bad = {**good, 'c2': '2'}  # duplicate of c1
+        flags_good, flags_bad = flagged_cells(self.cells, good, 94), flagged_cells(self.cells, bad, 94)
+        self.assertEqual(flags_good, set())
+        self.assertIn('c2', flags_bad)
+        out = disagreement_flags(list(good), bad, good, flags_bad, flags_good)
+        self.assertEqual((out['differ'], out['only_a_flagged'], out['only_b_flagged']), (1, 1, 0))
+        self.assertEqual(disagreement_flags(list(good), good, good, set(), set())['differ'], 0)
+
+    def test_bases_accept_none_one_or_several_runs(self):
+        self.assertEqual(bases_of(None), ())
+        self.assertEqual(bases_of('n1'), ('n1',))
+        self.assertEqual(bases_of(('n1', 'n8')), ('n1', 'n8'))
+
 
 class RunFolderTest(unittest.TestCase):
     def make_plan(self, root):
@@ -89,6 +105,20 @@ class RunFolderTest(unittest.TestCase):
         ocr = runs['n4-sonnet-high']['vs_local_ocr_where_accepted']
         self.assertEqual((ocr['cells'], ocr['same'], ocr['differ']), (2, 1, 1))
         self.assertEqual(report['local_ocr'], {'accepted': 2, 'cells': 3})
+
+    def test_addendum_run_is_compared_with_several_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = self.make_plan(Path(tmp))
+            run = folder/'n9-haiku-high'
+            run.mkdir()
+            (run/'run.json').write_text(json.dumps({'ids': 'items-n4.json'}), encoding='utf-8')
+            (run/'result-01.json').write_text(json.dumps(
+                [{'sample_id': f'haneul--b-000{k}', **reading(a)} for k, a in zip((1, 2, 3), ['1', '2', '9'])]),
+                encoding='utf-8')
+            entry = score_plan('haneul', Path(tmp))['runs']['n9-haiku-high']
+        self.assertEqual(entry['vs_n4-sonnet-high']['same'], 2)
+        self.assertEqual(entry['vs_n4-opus-high']['same'], 2)
+        self.assertEqual(entry['vs_n4-opus-high']['only_a'], 1)
 
     def test_haeorum_reports_repeat_baseline_on_the_sample(self):
         with tempfile.TemporaryDirectory() as tmp:
