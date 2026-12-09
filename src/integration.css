@@ -29,3 +29,33 @@ h1, p { margin: 0; }
 .right-column { flex: none; width: 460px; }
 .checkout { display: flex; flex-direction: column; gap: 12px; padding: 20px; background: #fff; border: 1px solid #dbdbdb; }
 .checkout button { padding: 12px 0; border: 0; background: #b3b3b3; color: #fff; font: var(--type-button); letter-spacing: var(--tracking-button); }
+
+/* Narrow screens (phones, portrait tablets): one column with the widget
+   right under the seat map, and seats big enough to tap. Wider screens are
+   unchanged. */
+@media (max-width: 860px) {
+  /* Korean lines break between words, not inside them. */
+  body { word-break: keep-all; overflow-wrap: break-word; }
+  .site-header { flex-wrap: wrap; gap: 4px 16px; padding: 14px 16px; }
+  .site-steps span { margin: 0 6px; }
+  .site-body { flex-direction: column; align-items: stretch; gap: 16px; padding: 16px; }
+  .left-column { display: contents; }
+  .checkout { order: 1; }
+  .right-column { width: auto; }
+  .seat-card { padding: 16px; }
+  /* A wide row scrolls inside the map instead of widening the page. */
+  .seat-grid { gap: 8px; padding: 12px 0; overflow-x: auto; align-items: safe center; }
+  .seat-row { gap: 8px; }
+  .seat { flex: none; width: 44px; height: 44px; touch-action: manipulation; }
+  /* A hidden tooltip would still widen the scroll area. */
+  .seat::after { content: none; }
+  .seat:focus-visible::after { content: attr(data-tip); }
+}
+@media (max-width: 860px) and (hover: hover) {
+  .seat:hover::after { content: attr(data-tip); }
+}
+/* Touch screens keep :hover on the last tapped seat: no tooltip or gray there. */
+@media (hover: none) {
+  .seat:hover:not(:focus-visible)::after { opacity: 0; }
+  .seat:not([aria-pressed="true"]):not([data-compare]):hover { background: #ccc; }
+}
