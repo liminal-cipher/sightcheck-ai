@@ -211,8 +211,13 @@ export class Page {
     if (result.errorText) { loaded.catch(() => {}); throw new Error(`${url} 열기 실패: ${result.errorText}`); }
     await loaded;
   }
-  setViewport(width, height) {
-    return this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  // `scale` is the device pixel ratio; `mobile` applies the page's viewport
+  // meta tag as a phone does; `touch` makes the page see a touch screen
+  // (pointer: coarse, hover: none) and accept touch input.
+  async setViewport(width, height, { scale = 1, mobile = false, touch = false } = {}) {
+    this.mobile = mobile;
+    await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile });
+    await this.send('Emulation.setTouchEmulationEnabled', { enabled: touch, ...(touch ? { maxTouchPoints: 5 } : {}) });
   }
   async eval(expression) {
     const result = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
@@ -240,7 +245,29 @@ export class Page {
   // selector of a same-origin iframe that holds the element.
   async click(selector, { frame = null, what = selector, timeout } = {}) {
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
-    const point = await this.waitFor(`누를 수 있는 ${what}이(가) 나와야 해요`, (selector, frame) => {
+    const point = await this.target(selector, { frame, what, timeout });
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+      await this.send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    }
+  }
+  // Taps like a finger (needs setViewport(..., { touch: true })).
+  async tap(selector, options = {}) {
+    const point = await this.target(selector, options);
+    await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  // Drags one finger from `from` to `to` (page coordinates) in `steps` moves.
+  async touchDrag(from, to, steps = 10) {
+    await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+    for (let i = 1; i <= steps; i++) {
+      await this.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + (to.x - from.x) * i / steps, y: from.y + (to.y - from.y) * i / steps }] });
+      await sleep(16);
+    }
+    await this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  // The page-coordinate centre of an element a user could press now.
+  target(selector, { frame = null, what = selector, timeout } = {}) {
+    return this.waitFor(`누를 수 있는 ${what}이(가) 나와야 해요`, (selector, frame) => {
       const host = frame ? document.querySelector(frame) : null;
       if (frame && !host?.contentDocument) return `${frame} 없음`;
       const doc = host ? host.contentDocument : document;
@@ -256,9 +283,6 @@ export class Page {
       const offset = host ? host.getBoundingClientRect() : { left: 0, top: 0 };
       return { x: offset.left + x, y: offset.top + y };
     }, [selector, frame], { timeout });
-    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-      await this.send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
-    }
   }
   // Replaces an input's text the way typing does (fires input events).
   async fill(selector, text) {
@@ -273,17 +297,20 @@ export class Page {
     if (!result.objectId) throw new Error(`파일 입력 ${selector}이(가) 없어요.`);
     await this.send('DOM.setFileInputFiles', { files, objectId: result.objectId });
   }
-  // Presses a key on the focused element (e.g. Tab, Escape). Headless Chrome
-  // sends key events only to the tab in front, so this page comes first.
-  async press(key, { code = key, keyCode, shift = false } = {}) {
+  // Presses a key on the focused element (e.g. Tab, Escape, Enter, ' ').
+  // Enter and Space carry text, as a real keyboard's do: buttons act on it.
+  // Headless Chrome sends key events only to the tab in front, so this page comes first.
+  async press(key, { code, keyCode, shift = false } = {}) {
     await this.send('Page.bringToFront');
-    const codes = { Tab: 9, Escape: 27, Enter: 13 };
-    const base = { key, code, windowsVirtualKeyCode: keyCode ?? codes[key] ?? 0, modifiers: shift ? 8 : 0 };
-    await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+    const codes = { Tab: 9, Escape: 27, Enter: 13, ' ': 32 };
+    const text = { Enter: '\r', ' ': ' ' }[key];
+    const base = { key, code: code ?? (key === ' ' ? 'Space' : key), windowsVirtualKeyCode: keyCode ?? codes[key] ?? 0, modifiers: shift ? 8 : 0 };
+    await this.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...(text ? { text, unmodifiedText: text } : {}), ...base });
     await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   }
+  // A phone page (setViewport mobile) is captured whole, not just the screen.
   async screenshot(file) {
-    const { data } = await this.send('Page.captureScreenshot', { format: 'png' });
+    const { data } = await this.send('Page.captureScreenshot', { format: 'png', ...(this.mobile ? { captureBeyondViewport: true } : {}) });
     await writeFile(file, Buffer.from(data, 'base64'));
   }
   async close() {
