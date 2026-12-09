@@ -1,25 +1,31 @@
 /* Audience widget. Values follow the Figma page "02 관객 위젯" (frame 12:6 and its states). */
 * { box-sizing: border-box; }
 html, body { margin: 0; background: transparent; }
-body { font: var(--type-body); color: var(--color-text); font-synthesis: none; -webkit-font-smoothing: antialiased; }
+/* keep-all: Korean lines break between words, not inside them. */
+body { font: var(--type-body); color: var(--color-text); font-synthesis: none; -webkit-font-smoothing: antialiased; word-break: keep-all; overflow-wrap: break-word; }
 h1, h2, p { margin: 0; }
-button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-button:focus-visible, .scene canvas:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
+button:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+/* Inside the edge: the view clips anything outside the canvas. */
+.scene canvas:focus-visible { outline: 2px solid var(--color-on-overlay); outline-offset: -2px; }
 [hidden] { display: none !important; }
 
 .widget { display: flex; flex-direction: column; background: var(--color-bg); border: 1px solid var(--color-border); overflow: hidden; }
 .widget-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; }
-.widget-header h1 { font: var(--type-h3); letter-spacing: var(--tracking-h3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A long seat name wraps: in the single-seat view the title is the only place it shows. */
+.widget-header h1 { min-width: 0; font: var(--type-h3); letter-spacing: var(--tracking-h3); overflow-wrap: anywhere; }
 .brand { font: var(--type-label); letter-spacing: var(--tracking-label); color: var(--color-text-muted); }
 
 /* View area: 3D canvas, field photo, or a state panel. Always 258 px tall. */
 .view { position: relative; height: 258px; background: linear-gradient(180deg, #212124, #4d4a4a); overflow: hidden; }
 .scene, .scene canvas, .photo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.scene canvas { touch-action: none; cursor: grab; }
+/* Sideways drags turn the view; vertical swipes still scroll the booking page. */
+.scene canvas { touch-action: pan-y pinch-zoom; cursor: grab; }
 .photo { object-fit: cover; }
 .labels { position: absolute; inset: 0; pointer-events: none; }
-.tag { position: absolute; top: 12px; left: 12px; padding: 4px 8px; background: var(--color-overlay); color: var(--color-on-overlay); font: var(--type-label); letter-spacing: var(--tracking-label); pointer-events: none; }
-.divider ~ .tag { top: 10px; left: 10px; }
+.tag { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); padding: 4px 8px; overflow: hidden; background: var(--color-overlay); color: var(--color-on-overlay); font: var(--type-label); letter-spacing: var(--tracking-label); white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+/* In a narrow comparison a long name is cut here; the rows below show it whole. */
+.divider ~ .tag { top: 10px; left: 10px; max-width: calc(50% - 21px); }
 .divider ~ .tag-b { left: calc(50% + 11px); }
 .divider { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; transform: translateX(-1px); background: var(--color-border); pointer-events: none; }
 .drag-hint { position: absolute; right: 31px; bottom: 12px; color: rgb(255 255 255 / 70%); font: var(--type-label); letter-spacing: var(--tracking-label); pointer-events: none; }
@@ -48,8 +54,21 @@ button:focus-visible, .scene canvas:focus-visible { outline: 2px solid var(--col
 .actions { display: flex; align-items: center; gap: 8px; padding: 0 20px 20px; }
 .button-outline, .button-text { font: var(--type-button); letter-spacing: var(--tracking-button); white-space: nowrap; }
 .button-outline { padding: 10px 16px; border: 1px solid var(--color-text); }
-.button-outline:hover { background: var(--color-surface); }
 .button-text { padding: 10px 12px; color: var(--color-text-muted); }
-.button-text:hover { color: var(--color-text); }
 .hint { font: var(--type-body-small); color: var(--color-text-muted); }
 .footnote { padding: 12px 20px; border-top: 1px solid var(--color-border); background: var(--color-surface); font: var(--type-body-small); color: var(--color-text-muted); }
+/* Touch screens keep :hover on the last tapped button, so hover only where a pointer hovers. */
+@media (hover: hover) {
+  .button-outline:hover { background: var(--color-surface); }
+  .button-text:hover { color: var(--color-text); }
+}
+/* Finger-sized buttons on touch screens (44 px, the WCAG 2.5.5 target size). */
+@media (pointer: coarse) {
+  .button-outline, .button-text { min-height: 44px; }
+}
+
+/* Phones: text gets the width it needs. */
+@media (max-width: 420px) {
+  .view-panel { padding: 0 20px; }
+  .actions { flex-wrap: wrap; }
+}
