@@ -27,7 +27,7 @@ Node 20.19+ 또는 22.12+, Python 3, ffmpeg(libx264), Playwright용 Chromium이 
 
 ```sh
 # 레포 루트에서 앱 의존성 설치·빌드 (UI 캡처에 필요)
-npm install && npm run build
+npm install --package-lock=false && npm run build
 
 cd media/promo-video
 npm install
@@ -71,5 +71,5 @@ QC용 정지 프레임: `node scripts/stills.mjs out/stills 3 14.5 27` 후 `pyth
 
 - Pretendard (`assets/fonts/`): SIL Open Font License 1.1. 라이선스 전문은 `assets/fonts/Pretendard-LICENSE.txt`.
 - Noto Sans KR: SIL OFL 1.1. npm 패키지(`@fontsource-variable/noto-sans-kr`)로 받아 UI 캡처에만 씁니다.
-- three.js(MIT), Playwright(Apache-2.0)는 레포의 기존 의존성 또는 개발 의존성입니다.
+- three.js(MIT)는 레포 루트의 의존성이고, playwright-core(Apache-2.0)는 이 폴더의 개발 의존성입니다.
 - 음악·효과음은 `scripts/audio.py`로 합성했습니다.
