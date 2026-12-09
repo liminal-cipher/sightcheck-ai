@@ -1,8 +1,10 @@
 import './tokens.css';
 import './operator.css';
+import './plan-view.css';
 import * as Model from './model.js';
 import { VenueViewer } from './scene.js';
 import { seatTitle, photoMeta, hasFinalConsonant } from './widget-copy.js';
+import { createPlanView, readPlanFile, editsChanged } from './plan-view.js';
 
 // Operator studio (Figma page "03 운영자 스튜디오"): top bar with a show switcher,
 // a step rail, the 3D view over a seat map, and an inspector whose one 저장
@@ -23,6 +25,7 @@ const state = {
   statsSequence: 0, loginToken: '', projectModel: null,
   selectedSeat: '', targetId: '', obstacleId: '', message: null, sequence: 0, controller: null,
   tab: { space: 'info', layout: 'obstacles' }, rowMode: false, menu: null, dialog: null, republish: false,
+  mapViews: new Map(), planNotice: null, planUploading: false,
   view: { selected: 0, comparison: null, layout: 'theatre', eyeHeight: 1.2, mode: 'overview', overlay: false, targetId: '' },
 };
 let preview, previewKey = '', photoSequence = 0, toastTimer;
@@ -159,17 +162,22 @@ function forgetForm(form) {
   if (remembered) for (const [id, value] of remembered.values) if (value.form === form) remembered.values.delete(id);
 }
 function toast(message) {
+  // Over the plan picture dialog the toast must sit in the dialog (the top
+  // layer) to be seen; planDialogClosed puts it back.
+  const host = $('#plan-dialog').open ? $('#plan-dialog') : $('#operator-app');
+  if ($('#toast').parentElement !== host) host.append($('#toast'));
   $('#toast').textContent = message; $('#toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 4500);
 }
 function notify(message, tone = 'error', title = '') {
-  if ($('#dialog').open) { dialogAlert(message, tone, title); return; }
+  // The confirm dialog can open over the plan picture dialog, so it is checked first.
+  const open = [$('#dialog'), $('#plan-dialog')].find(d => d.open);
+  if (open) { dialogAlert(message, tone, title, open); return; }
   state.message = { message, tone, title }; renderMessage();
 }
 // The page banner sits behind an open dialog's backdrop, so a dialog's own
 // errors are shown inside it, just above its buttons.
-function dialogAlert(message, tone, title = '') {
-  const dialog = $('#dialog');
+function dialogAlert(message, tone, title = '', dialog = $('#dialog')) {
   let box = dialog.querySelector('.dialog-message');
   if (!box) {
     box = document.createElement('div'); box.setAttribute('role', 'alert');
@@ -203,12 +211,12 @@ function mount() {
           <div class="view photo-view" id="photo-view" hidden></div>
           <div class="view scene-view" id="scene-view"><div class="scene" id="scene"></div><div class="scene-labels" id="scene-labels" aria-hidden="true"></div><span class="tag" id="scene-tag"></span><div class="view-toggle" id="view-toggle" role="group" aria-label="3D 시점"><button type="button" data-view="seat">좌석 시점</button><button type="button" data-view="overview">공간 전체</button></div><span class="result-chip" id="result-chip" hidden></span></div>
         </div>
-        <section class="seat-map" id="seat-map" aria-label="좌석도"></section>
+        <section class="seat-map" id="seat-map" aria-label="좌석도"><div class="seat-map-toolbar" id="seat-map-toolbar"></div><div class="seat-map-body" id="seat-map-body"></div><div class="plan-panel" id="plan-panel" hidden><div class="plan-host" id="plan-host"></div>${planEmptyView()}</div></section>
         <section class="empty-state" id="empty-state" hidden></section>
       </main>
       <aside class="inspector" id="editor" aria-label="편집"></aside>
     </div>
-  </div><dialog class="dialog" id="dialog"></dialog><div id="toast" class="toast" role="status" aria-live="polite" hidden></div>`;
+  </div><dialog class="dialog" id="dialog"></dialog><dialog class="plan-dialog" id="plan-dialog" aria-labelledby="plan-dialog-name"></dialog><div id="toast" class="toast" role="status" aria-live="polite" hidden></div>`;
   const app = $('#operator-app');
   app.addEventListener('click', handleClick);
   app.addEventListener('submit', handleSubmit);
@@ -216,6 +224,7 @@ function mount() {
   app.addEventListener('input', handleInput);
   app.addEventListener('keydown', handleKeydown);
   $('#dialog').addEventListener('close', () => { state.dialog = null; });
+  $('#plan-dialog').addEventListener('close', planDialogClosed);
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && state.menu) { state.menu = null; renderMenu(); $('#crumb').focus(); } });
   window.addEventListener('beforeunload', event => {
     if ([...state.drafts.values()].some(d => d.dirty || d.pending.size) || [...state.photos.values()].some(p => p.dataUrl)) { event.preventDefault(); event.returnValue = ''; }
@@ -252,7 +261,8 @@ function renderChrome() {
 function applyBusy() {
   const blocked = state.busy || state.loading;
   $('#operator-app').querySelectorAll('button, select, input[type="file"], input[type="checkbox"], input[type="radio"]').forEach(el => {
-    if (['dismiss', 'close-dialog'].includes(el.dataset.action)) return;
+    // The plan picture's zoom buttons only change the view and keep their own disabled state.
+    if (['dismiss', 'close-dialog', 'close-plan'].includes(el.dataset.action) || el.closest('.plan-view')) return;
     el.disabled = blocked || el.hasAttribute('data-off');
   });
   $('#operator-app').querySelectorAll('input:not([type="file"]):not([type="checkbox"]):not([type="radio"]), textarea').forEach(el => {
@@ -292,7 +302,7 @@ function renderEditor({ capture = true } = {}) {
   $('#empty-state').hidden = !empty;
   $('#empty-state').innerHTML = empty;
   $('#editor').innerHTML = empty ? '' : inspectorView();
-  $('#seat-map').innerHTML = empty ? '' : seatMapView();
+  renderSeatMap();
   restoreForms(); renderChrome(); renderMenu(); renderMessage(); renderViews(); applyBusy();
 }
 function loginView() {
@@ -470,7 +480,7 @@ function seatRows() {
   return order.map(key => groups.get(key).sort((a, b) => a.x - b.x));
 }
 const legend = extra => `<div class="legend"><span><i class="matched"></i>일치</span><span><i class="mismatch"></i>차이 있음</span><span><i></i>대조 전</span>${extra ? `<span><i class="marked"></i>${escape(extra)}</span>` : ''}</div>`;
-function seatMapView() {
+function seatMapParts() {
   const step = state.step, published = step === 'publish' && livePublication() && !state.republish;
   let caption, tools = '', key = '', mode;
   if (step === 'space' && state.tab.space === 'floor') {
@@ -500,7 +510,153 @@ function seatMapView() {
     const title = seatTitle(seat), current = showCurrent && seat.label === state.selectedSeat, isMarked = marked.has(seat.label);
     return `<button type="button" class="seat ${withStatus ? seatReviewStatus(seat.label) : ''}" data-seat="${escape(seat.label)}" data-seat-mode="${mode}" ${current ? 'data-current' : ''} ${isMarked && !whole[i] ? 'data-marked' : ''} aria-pressed="${current || isMarked}" data-tip="${escape(title)}" aria-label="${escape(title)}"></button>`;
   }).join('')}</div>`).join('');
-  return `<div class="seat-map-inner"><p class="seat-map-caption">${escape(caption)}</p>${tools ? `<div class="seat-tools">${tools}</div>` : ''}<div class="seat-area"><div class="stage-bar">STAGE</div><div class="seat-rows">${rows}</div></div>${key}</div>`;
+  return { caption, body: `<div class="seat-map-inner">${tools ? `<div class="seat-tools">${tools}</div>` : ''}<div class="seat-area"><div class="stage-bar">STAGE</div><div class="seat-rows">${rows}</div></div>${key}</div>` };
+}
+
+// ---- original seat plan picture ---------------------------------------------------------
+// The venue's own seat plan picture (Figma 64:2 … 64:670), for operators only.
+// The seat-map panel switches between the schematic seats (좌석) and the
+// picture (원본 도면) in every step. The choice is kept per show for this
+// session and starts at 좌석; in the picture view the step's seat tools and
+// legend are hidden, as the picture is view-only.
+const PLAN_TYPES = 'image/png,image/jpeg,image/webp';
+const planPicture = () => state.event?.planImage || null;
+const mapView = () => (state.event && state.mapViews.get(state.event.id)) || 'seats';
+// The asset route is no-store, so a picture is fetched once and the panel and
+// the dialog share its blob: URL, revoked when the picture or the show changes.
+const plan = { assetId: '', url: '', promise: null, sequence: 0 };
+let panelPlan = null, dialogPlan = null, planOpener = null;
+function releasePlan() {
+  plan.sequence++;
+  if (plan.url) URL.revokeObjectURL(plan.url);
+  Object.assign(plan, { assetId: '', url: '', promise: null });
+}
+function planSource(picture) {
+  if (plan.assetId !== picture.assetId) {
+    releasePlan();
+    const sequence = plan.sequence;
+    plan.assetId = picture.assetId;
+    plan.promise = fetch(`/api/v1/assets/${pathId(picture.assetId)}`, { credentials: 'same-origin', cache: 'no-store' })
+      .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.blob(); })
+      .then(blob => { if (sequence !== plan.sequence) throw new Error('replaced'); plan.url = URL.createObjectURL(blob); return plan.url; });
+    // Each view shows its own error state; this only keeps the rejection handled.
+    plan.promise.catch(() => {});
+  }
+  return plan.promise;
+}
+// Points a view at the current picture, or at nothing; the view keeps its zoom
+// while the picture stays the same.
+function showPicture(holder, picture) {
+  if (!holder || holder.assetId === (picture?.assetId || '')) return;
+  holder.assetId = picture?.assetId || '';
+  holder.view.setSource(picture ? planSource(picture) : null, picture?.name);
+}
+function syncPlanViews() {
+  const picture = planPicture();
+  if (plan.assetId && plan.assetId !== picture?.assetId) releasePlan();
+  if (!ready()) { panelPlan?.view.destroy(); panelPlan = null; closePlanDialog(); return; }
+  const visible = mapView() === 'plan' && !!picture;
+  if (visible && !panelPlan) panelPlan = { view: createPlanView($('#plan-host')), assetId: '' };
+  // A hidden view lets go of its picture only when the picture changed.
+  if (visible || panelPlan?.assetId !== picture?.assetId) showPicture(panelPlan, visible ? picture : null);
+  if (!$('#plan-dialog').open) return;
+  if (!picture) { closePlanDialog(); return; }
+  $('#plan-dialog-name').textContent = picture.name;
+  $('#plan-dialog-name').title = picture.name;
+  showPicture(dialogPlan, picture);
+  setUploadLabel($('#plan-dialog label[for="plan-file-replace"]'), '다른 그림으로 바꾸기');
+}
+const setUploadLabel = (label, text) => { if (label) label.textContent = state.planUploading ? '올리는 중이에요…' : text; };
+function planEmptyView() {
+  return `<div class="plan-empty" id="plan-empty" hidden><div class="plan-empty-inner">
+    <div class="plan-empty-text"><p>원본 도면이 아직 없어요</p><p class="small">공연장이 공개한 좌석 배치도 그림을 올리면 여기서 확대해 볼 수 있어요.</p></div>
+    <div><input id="plan-file" class="visually-hidden" type="file" accept="${PLAN_TYPES}"><label class="button outline compact" for="plan-file">원본 도면 올리기</label></div>
+    <p class="plan-notice" id="plan-notice" role="alert" hidden></p>
+    <p class="small">PNG, JPG, WebP 그림을 올릴 수 있어요. 운영자에게만 보이고, 관객 화면에는 나오지 않아요.</p>
+  </div></div>`;
+}
+function mapToolbar(caption) {
+  const view = mapView(), picture = planPicture(), text = view === 'plan' ? picture?.name || '' : caption;
+  const option = (id, name) => `<button type="button" class="map-switch-option" data-map-view="${id}" aria-pressed="${view === id}">${name}</button>`;
+  return `<div class="map-switch" role="group" aria-label="좌석도 보기">${option('seats', '좌석')}${option('plan', '원본 도면')}</div><p class="seat-map-caption" title="${escape(text)}">${escape(text)}</p>${view === 'plan' && picture ? button('크게 보기', 'open-plan', 'text') : ''}`;
+}
+// Only the toolbar and the schematic are drawn anew; the picture view and the
+// empty state (with its file input) stay, so zoom and focus survive re-renders.
+function renderSeatMap() {
+  if (!ready()) { $('#seat-map-toolbar').innerHTML = ''; $('#seat-map-body').innerHTML = ''; $('#plan-panel').hidden = true; syncPlanViews(); return; }
+  const inPlan = mapView() === 'plan', picture = planPicture(), parts = seatMapParts();
+  $('#seat-map').classList.toggle('is-plan', inPlan);
+  $('#seat-map-toolbar').innerHTML = mapToolbar(parts.caption);
+  $('#seat-map-body').hidden = inPlan;
+  $('#seat-map-body').innerHTML = inPlan ? '' : parts.body;
+  $('#plan-panel').hidden = !inPlan;
+  $('#plan-host').hidden = !picture;
+  $('#plan-empty').hidden = !!picture;
+  if (state.planNotice && state.planNotice.eventId !== state.event.id) state.planNotice = null;
+  $('#plan-notice').hidden = !state.planNotice;
+  $('#plan-notice').innerHTML = state.planNotice ? `<strong>${escape(state.planNotice.title)}</strong> ${escape(state.planNotice.message)}` : '';
+  setUploadLabel($('#plan-empty label[for="plan-file"]'), '원본 도면 올리기');
+  syncPlanViews();
+}
+// Upload errors from the panel are shown in the panel's empty state, next to the
+// button the operator just used; with a dialog open they go into the dialog.
+function panelNotice(message, tone = 'error', title = '') {
+  if ($('#dialog').open || $('#plan-dialog').open || !state.event) { notify(message, tone, title); return; }
+  state.planNotice = { eventId: state.event.id, message, title: title || '원본 도면을 올리지 못했어요' };
+  renderSeatMap();
+}
+// Sets or removes the picture. It is not part of the layout, so a newer revision
+// (another operator saved meanwhile) is no reason to refuse it: the latest
+// version is loaded the usual way (a real edit conflict is still reported) and
+// the request is sent once more. Unsaved typing and model changes stay unsaved.
+async function planRequest(method, payload = {}) {
+  const id = state.event.id;
+  const send = () => api(`/events/${pathId(id)}/plan-image`, { method, body: { ...payload, expectedRevision: state.event.revision } });
+  let result;
+  try { result = await send(); }
+  catch (error) {
+    if (error.status !== 409) throw error;
+    await recoverConflict(id);
+    if (state.event?.id !== id || (method === 'DELETE' && !planPicture())) return;
+    result = await send();
+  }
+  await acceptEvent(result.event);
+}
+async function uploadPlan(input, where) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file || !ready() || state.busy || state.loading) return;
+  const report = where === 'dialog' ? notify : panelNotice, replacing = !!planPicture();
+  state.planNotice = null;
+  let payload;
+  try { payload = await readPlanFile(file); }
+  catch (error) { report(error.message, 'error', '원본 도면을 올리지 못했어요'); return; }
+  state.planUploading = true; renderSeatMap();
+  try { await mutation(() => planRequest('PUT', payload), replacing ? '원본 도면을 바꿨어요.' : '원본 도면을 올렸어요.', report); }
+  finally { state.planUploading = false; renderSeatMap(); applyBusy(); }
+}
+function openPlanDialog(opener) {
+  if (!planPicture()) return;
+  planOpener = opener;
+  const dialog = $('#plan-dialog');
+  dialog.innerHTML = `<div class="plan-dialog-head"><div class="plan-dialog-title">${label('원본 도면')}<h2 class="plan-dialog-name" id="plan-dialog-name"></h2></div>${button('닫기', 'close-plan', 'text')}</div>
+    <div class="plan-dialog-view" id="plan-dialog-host"></div>
+    <div class="dialog-actions plan-dialog-actions"><p class="plan-dialog-note">운영자에게만 보이고, 관객 화면에는 나오지 않아요.</p>${button('지우기', 'delete-plan', 'text muted')}<span class="plan-file"><input id="plan-file-replace" class="visually-hidden" type="file" accept="${PLAN_TYPES}"><label class="button outline compact" for="plan-file-replace">다른 그림으로 바꾸기</label></span></div>`;
+  dialog.showModal();
+  dialogPlan = { view: createPlanView($('#plan-dialog-host'), { inset: 16 }), assetId: '' };
+  syncPlanViews(); applyBusy();
+  // Keyboard zoom works at once; Tab reaches 닫기 and the actions.
+  dialog.querySelector('.plan-view__viewport').focus();
+}
+function closePlanDialog() { if ($('#plan-dialog').open) $('#plan-dialog').close(); }
+function planDialogClosed() {
+  dialogPlan?.view.destroy(); dialogPlan = null;
+  $('#operator-app').append($('#toast'));
+  $('#plan-dialog').replaceChildren();
+  // Back to the button that opened it, or to the upload button once the picture is gone.
+  const target = planOpener?.isConnected ? planOpener : $(planPicture() ? '[data-action="open-plan"]' : '#plan-file');
+  planOpener = null;
+  if (target && !target.closest('[hidden]')) target.focus();
 }
 
 // ---- 3D and photo views -------------------------------------------------------------
@@ -574,14 +730,16 @@ function confirmView(kind) {
     ? [`${object(obstacles(m).find(o => o.id === state.obstacleId)?.name || '이 설치물')} 지울까요?`, `지우면 바로 저장돼요.${stops}`, 'confirm-delete-obstacle', '삭제']
     : kind === 'delete-target'
       ? [`${object(targets(m).find(t => t.id === state.targetId)?.name || '이 관람대상')} 지울까요?`, `지우면 바로 저장돼요.${stops}`, 'confirm-delete-target', '삭제']
-      : kind === 'conflict'
-        ? ['최신 내용을 불러올까요?', `${CONFLICT_TITLE}. 불러오면 저장하지 않은 내 변경은 사라져요.`, 'confirm-reload', '불러오기']
-        : ['게시를 멈출까요?', '관객 위젯에는 시야 안내를 멈췄다는 말만 나와요. 다시 게시하면 새 링크가 나와요.', 'confirm-unpublish', '게시 중지'];
+      : kind === 'delete-plan'
+        ? ['원본 도면을 지울까요?', `‘${planPicture()?.name || '원본 도면'}’ 그림을 이 공연에서 지워요. 좌석과 게시에는 영향이 없어요.`, 'confirm-delete-plan', '지우기']
+        : kind === 'conflict'
+          ? ['최신 내용을 불러올까요?', `${CONFLICT_TITLE}. 불러오면 저장하지 않은 내 변경은 사라져요.`, 'confirm-reload', '불러오기']
+          : ['게시를 멈출까요?', '관객 위젯에는 시야 안내를 멈췄다는 말만 나와요. 다시 게시하면 새 링크가 나와요.', 'confirm-unpublish', '게시 중지'];
   return `<div class="stack"><h2 class="dialog-title">${escape(title)}</h2><p class="muted">${escape(message)}</p>
     <div class="dialog-actions">${button('취소', 'close-dialog', 'text muted')}${button(text, action, 'primary')}</div></div>`;
 }
 function dialogView(kind) {
-  if (['delete-obstacle', 'delete-target', 'unpublish', 'conflict'].includes(kind)) return confirmView(kind);
+  if (['delete-obstacle', 'delete-target', 'unpublish', 'conflict', 'delete-plan'].includes(kind)) return confirmView(kind);
   if (kind === 'project') return projectForm({ dialog: true });
   if (kind === 'event') return eventForm({ dialog: true });
   if (kind === 'import') return `<form id="import-form" class="stack"><h2 class="dialog-title">다른 도면 불러오기</h2><p class="muted small">도면 변환 도구에서 내려받은 모델 파일을 고르거나, 내용을 붙여 넣어 주세요.</p><label class="field" for="model-file">${label('모델 파일')}<input class="input" id="model-file" type="file" accept=".json,application/json"></label>${textarea('model-json', '또는 모델 내용 붙여 넣기', '', { rows: 4 })}<p class="note warn">불러오면 이 공연의 좌석과 설치물이 바뀌어요. 바뀐 좌석은 현장 대조를 다시 해야 해요.</p><a class="link" href="/index.html" target="_blank" rel="noopener">도면 변환 도구 열기 ↗</a><div class="dialog-actions">${button('취소', 'close-dialog', 'text muted')}${submit('불러와서 저장')}</div></form>`;
@@ -651,11 +809,12 @@ async function acceptEvent(event, { replaceDraft = false } = {}) {
     // unsaved field values live in form memory and stay on screen. With local
     // changes and a server version that changed too, the local draft stays on
     // screen and saving is refused until the operator loads the latest
-    // version (see conflictNotice). Revisions that only add photos, reviews or
-    // publications do not change the model and are not conflicts.
+    // version (see conflictNotice). Revisions that only add photos, reviews,
+    // publications or a seat plan picture do not change the model and are not
+    // conflicts (editsChanged).
     const d = draft();
     const local = d.dirty || d.name !== d.baseName || d.sessionLabel !== d.baseSession;
-    const moved = JSON.stringify(event.model) !== d.baseModel || event.name !== d.baseName || (event.sessionLabel || '') !== d.baseSession;
+    const moved = editsChanged(event, { model: d.baseModel, name: d.baseName, session: d.baseSession });
     if (!local) {
       d.model = clone(event.model); d.name = event.name; d.sessionLabel = event.sessionLabel || '';
       d.baseModel = JSON.stringify(event.model); d.baseName = event.name; d.baseSession = event.sessionLabel || '';
@@ -736,8 +895,9 @@ function blockedByConflict() {
   if (!draft()?.conflict) return false;
   conflictNotice(); openDialog('conflict'); return true;
 }
-// Runs a server change; returns true when it succeeded.
-async function mutation(run, success = '') {
+// Runs a server change; returns true when it succeeded. `report` shows its
+// errors: the page banner or the open dialog by default (notify).
+async function mutation(run, success = '', report = notify) {
   if (state.busy || state.loading) return false;
   captureForms(); const eventId = state.event?.id;
   state.busy = true; renderChrome();
@@ -746,15 +906,17 @@ async function mutation(run, success = '') {
     await run();
     ok = true; state.message = null;
     if (success) toast(success);
+    // A change that is not a save (a plan picture) can succeed while the draft is in conflict.
+    if (draft()?.conflict) conflictNotice();
   } catch (error) {
     if (error.status === 409 && eventId) {
       try { await recoverConflict(eventId); }
-      catch (refreshError) { notify(`${error.message} 최신 자료를 불러오지 못했어요: ${refreshError.message}`, 'error', '동시에 고친 내용이 있어요'); return false; }
+      catch (refreshError) { report(`${error.message} 최신 자료를 불러오지 못했어요: ${refreshError.message}`, 'error', '동시에 고친 내용이 있어요'); return false; }
       if (draft()?.conflict) conflictNotice();
-      else notify(`${error.message} 서버의 최신 자료를 불러왔고, 입력은 그대로 두었어요. 확인한 뒤 다시 저장해 주세요.`, 'warn', error.code === 'STALE_EVIDENCE' ? '지금 배치로 다시 찍어야 해요' : '다른 운영자가 바꾼 내용이 있어요');
+      else report(`${error.message} 서버의 최신 자료를 불러왔고, 입력은 그대로 두었어요. 확인한 뒤 다시 저장해 주세요.`, 'warn', error.code === 'STALE_EVIDENCE' ? '지금 배치로 다시 찍어야 해요' : '다른 운영자가 바꾼 내용이 있어요');
     } else {
       if (error.status === 401) state.auth = { ...state.auth, authenticated: false };
-      notify(error.message, 'error', error.code ? `처리하지 못했어요 · ${error.code}` : '입력은 그대로 있어요');
+      report(error.message, 'error', error.code ? `처리하지 못했어요 · ${error.code}` : '입력은 그대로 있어요');
     }
   } finally { state.busy = false; renderEditor({ capture: false }); }
   return ok;
@@ -990,8 +1152,13 @@ async function handleClick(event) {
     if (el.dataset.view) {
       state.view.mode = el.dataset.view;
       // In 01 공간 the map marks the current seat only outside the overview.
-      if (state.step === 'space') { $('#seat-map').innerHTML = seatMapView(); applyBusy(); }
+      if (state.step === 'space') renderSeatMap();
       renderViews(); return;
+    }
+    if (el.dataset.mapView) {
+      if (state.event && mapView() !== el.dataset.mapView) { state.mapViews.set(state.event.id, el.dataset.mapView); state.planNotice = null; renderSeatMap(); }
+      document.querySelector(`[data-map-view="${el.dataset.mapView}"]`)?.focus();
+      return;
     }
     if (el.dataset.eventId) { if (el.dataset.eventId !== state.event?.id) await loadProject(state.project.id, el.dataset.eventId); else { state.menu = null; renderMenu(); } return; }
     // The venue being edited keeps its current show; the menu just lists its shows.
@@ -1003,7 +1170,7 @@ async function handleClick(event) {
         // A seat pick means "show me this seat", so leave the overview camera.
         state.view.mode = 'seat';
         if (mode === 'review') renderEditor({ capture: false });
-        else { $('#seat-map').innerHTML = seatMapView(); renderViews(); applyBusy(); }
+        else { renderSeatMap(); renderViews(); applyBusy(); }
       } else if (mode === 'floor') {
         const seat = seats().find(s => s.label === label);
         toggleSeats(selection('floor'), state.rowMode ? seats().filter(s => s.section === seat.section && s.row === seat.row).map(s => s.label) : [label]);
@@ -1076,6 +1243,14 @@ async function handleClick(event) {
       renderEditor();
     } else if (action === 'cancel-republish') { state.republish = false; renderEditor(); }
     else if (action === 'open-conflict') openDialog('conflict');
+    else if (action === 'open-plan') openPlanDialog(el);
+    else if (action === 'close-plan') closePlanDialog();
+    else if (action === 'delete-plan') openDialog('delete-plan');
+    else if (action === 'confirm-delete-plan') {
+      closeDialog();
+      const ok = await mutation(() => planRequest('DELETE'), '원본 도면을 지웠어요.');
+      if (ok) closePlanDialog();
+    }
     else if (action === 'confirm-reload') await mutation(async () => {
       closeDialog();
       const id = state.event.id, event = await latestEvent(id);
@@ -1095,6 +1270,7 @@ async function handleClick(event) {
       await api('/auth', { method: 'DELETE' });
       state.auth = { mode: 'token', authenticated: false }; state.projects = []; state.project = null; state.event = null; state.menu = null;
       state.drafts.clear(); state.forms.clear(); state.photos.clear(); state.scopes.clear(); state.stats.clear(); state.hashes.clear(); state.loginToken = ''; state.projectModel = null; ++photoSequence; ++state.statsSequence;
+      state.mapViews.clear(); state.planNotice = null;
     }, '로그아웃했어요.');
   } catch (error) { notify(error.message, 'error', '입력은 그대로 있어요'); }
 }
@@ -1105,6 +1281,7 @@ async function handleChange(event) {
     if (el.id === 'preview-target') { captureForms(); state.targetId = el.value; renderEditor({ capture: false }); }
     else if (el.id === 'photo-file') await choosePhoto(el.files[0]);
     else if (el.id === 'model-file' && el.files[0]?.size > 5_000_000) throw new Error('모델 파일은 5MB 이하로 골라 주세요.');
+    else if (el.id === 'plan-file' || el.id === 'plan-file-replace') await uploadPlan(el, el.id === 'plan-file' ? 'panel' : 'dialog');
   } catch (error) { notify(error.message); }
 }
 // Steps from the typed value (an empty box counts as 0), never below the box's

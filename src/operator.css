@@ -11,6 +11,9 @@ p, h1, h2 { margin: 0; }
 :focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
 /* The photo picker's file input is hidden; its visible label shows the focus. */
 .visually-hidden:focus-visible + .file-box label.button { outline: 2px solid var(--color-text); outline-offset: 2px; }
+/* The same for the seat plan picture's upload buttons (input right before its label). */
+.visually-hidden:focus-visible + label.button { outline: 2px solid var(--color-text); outline-offset: 2px; }
+.visually-hidden:disabled + label.button { opacity: .4; cursor: not-allowed; }
 
 .studio { display: flex; flex-direction: column; height: 100vh; min-height: 560px; }
 
@@ -68,13 +71,32 @@ p, h1, h2 { margin: 0; }
 .photo-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .photo-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: var(--color-surface); color: var(--color-text-muted); font: var(--type-body-small); text-align: center; }
 
-/* Seat map */
-.seat-map { flex: 1 1 0; min-height: 170px; display: flex; flex-direction: column; overflow: auto; padding: 16px 20px; border: 1px solid var(--color-border); }
+/* Seat map: a toolbar (64:175) over the schematic seats or the seat plan
+   picture. Only the part below the toolbar scrolls. */
+.seat-map { flex: 1 1 0; min-height: 170px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; padding: 16px 20px; border: 1px solid var(--color-border); }
+.seat-map-toolbar { flex: none; display: flex; align-items: center; gap: 16px; height: 36px; }
+.map-switch { flex: none; display: flex; padding: 2px; background: var(--color-surface-2); }
+.map-switch-option { height: 32px; padding: 6px 12px; border: 0; background: none; color: var(--color-text-muted); font: var(--type-body-small); white-space: nowrap; cursor: pointer; }
+.map-switch-option[aria-pressed="true"] { background: var(--color-bg); color: var(--color-text); }
+.map-switch-option:not([aria-pressed="true"]):hover { color: var(--color-text); }
+.seat-map-caption { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--color-text-muted); font: var(--type-body-small); text-overflow: ellipsis; white-space: nowrap; }
+.seat-map-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .seat-map-inner { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0 auto; width: 100%; }
 /* 04 게시 has no 3D view: its map (38:370, 38:453) is roomier and centered. */
 .step-publish .seat-map { padding: 24px 20px; }
 .step-publish .seat-map-inner { margin: auto; gap: 20px; }
-.seat-map-caption { font: var(--type-body-small); color: var(--color-text-muted); }
+/* Seat plan picture (64:183) and its empty state (64:275). */
+.plan-panel { position: relative; flex: 1 1 0; min-height: 0; }
+.plan-host { position: absolute; inset: 0; }
+.plan-empty { position: absolute; inset: 0; display: flex; overflow: auto; background: var(--color-surface); }
+.plan-empty-inner { display: flex; flex-direction: column; align-items: center; gap: 16px; margin: auto; padding: 24px; color: var(--color-text-muted); text-align: center; }
+.plan-empty-text { display: flex; flex-direction: column; gap: 4px; }
+.plan-empty-text p:first-child { color: var(--color-text); font: var(--type-body); }
+.plan-notice { max-width: 480px; color: var(--color-danger); font: var(--type-body-small); }
+.plan-notice strong { font-weight: 600; }
+/* At 1280×720 the panel under the 3D view is about 183 px tall: less padding
+   keeps the whole empty state in view (64:275 pads 24). */
+@media (max-height: 760px) { .plan-empty-inner { padding-block: 16px; } }
 .seat-tools { display: flex; gap: 20px; }
 .seat-area { display: flex; flex-direction: column; align-items: center; gap: 20px; width: 100%; max-width: 600px; }
 .stage-bar { align-self: stretch; padding: 4px 0; background: var(--color-surface-2); color: var(--color-text-muted); font: var(--type-label); letter-spacing: var(--tracking-label); text-align: center; }
@@ -218,6 +240,17 @@ textarea.code { background: var(--color-surface); font: var(--type-body-small); 
 .dialog-title { font: var(--type-h2); letter-spacing: var(--tracking-h2); }
 .dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 20px; padding-top: 8px; }
 .empty-card .dialog-actions { justify-content: flex-start; }
+/* 원본 도면 크게 보기 (64:670): 48 px from the window edges. */
+.plan-dialog { width: calc(100vw - 96px); height: calc(100vh - 96px); max-width: none; max-height: none; margin: auto; padding: 28px 28px 24px; border: 0; background: var(--color-bg); color: var(--color-text); }
+.plan-dialog[open] { display: flex; flex-direction: column; gap: 16px; }
+.plan-dialog::backdrop { background: var(--color-overlay); }
+.plan-dialog-head { flex: none; display: flex; align-items: center; gap: 16px; }
+.plan-dialog-title { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.plan-dialog-name { overflow: hidden; font: var(--type-h2); letter-spacing: var(--tracking-h2); text-overflow: ellipsis; white-space: nowrap; }
+.plan-dialog-view { position: relative; flex: 1 1 0; min-height: 0; }
+.plan-dialog .dialog-actions { flex: none; justify-content: flex-start; padding-top: 0; }
+.plan-dialog-note { flex: 1 1 auto; min-width: 0; color: var(--color-text-muted); font: var(--type-body-small); }
+.plan-dialog .dialog-message { flex: none; }
 .row-2 { display: flex; gap: 12px; }
 .row-2 > * { flex: 1 1 0; }
 .file-box { display: flex; align-items: center; gap: 14px; min-height: 90px; padding: 12px 16px 12px 12px; border: 1px solid var(--color-border); }
