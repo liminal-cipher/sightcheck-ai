@@ -15,7 +15,7 @@
 | [좌석 배치도 판독 실험 보고서](../experiments/seatmap-pdf/experiment-report.md) | 실험 과정, 결과, 한계 | 진행 중 |
 | [좌석 배치도 판독 실험 가이드](../experiments/seatmap-pdf/experiment-guide.md) | 실험 명령과 도구 동작(영문) | 진행 중 |
 | [Claude API 좌석 판독 실험 계획](../experiments/seatmap-pdf/api-experiment-plan.md) | 결과를 보기 전에 고정한 모델 선택 규칙과 예산 | 2026-11-16 고정, 이후 수정하지 않음 |
-| [국립극장 Claude API 판독 실험 계획](../experiments/seatmap-pdf/api-experiment-plan-ntok.md) | 두 번째 공연장 도면을 같은 판독기로 읽는 실험의 질문, 고정 조건, 실행 목록, 예산. 결과는 아직 보고서에 없음 | 2026-12-09 결과 보기 전 고정, 추가 실행은 제출 전에 덧붙임 |
+| [국립극장 Claude API 판독 실험 계획](../experiments/seatmap-pdf/api-experiment-plan-ntok.md) | 두 번째 공연장 도면을 같은 판독기로 읽는 실험의 질문, 고정 조건, 실행 목록, 예산. 결과는 실험 보고서에 있음 | 2026-12-09 결과 보기 전 고정, 추가 실행은 제출 전에 덧붙임 |
 | [VLM 연결 실험 보고서](../experiments/vlm-spike/experiment-report.md) | 저장된 VLM 결과를 변환 API에 연결한 실험 | 2026-10-01 실행 |
 
 좌석 배치도 판독 실험은 이 폴더가 아니라 `experiments/seatmap-pdf/`에 있습니다. 실제 공연장 배치도에서 좌석의 구역·행·번호를 뽑는 실험이며 제품에는 연결하지 않았습니다. 이 실험의 모델 판독 단계는 배치도 이미지를 Anthropic API로 보냅니다.

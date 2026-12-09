@@ -107,7 +107,7 @@ Python 테스트의 설치와 명령은 [README의 실험 실행](../README.md#�
 
 - 극장 2·3의 750칸에서 로컬 OCR과 Claude Sonnet의 판독이 모두 같았다는 것은 **일치**이지 **정확도**가 아닙니다. 정확도의 근거는 사람이 답을 보지 않고 적은 블라인드 정답 70개뿐이며, 모두 맞혀도 말할 수 있는 것은 "약 96% 이상"까지입니다. 새 블라인드 표본에 사람이 정답을 적기 전까지는 더 말할 수 없습니다.
 - OP석 40칸은 그 칸을 보면서 만든 규칙의 결과입니다. 휠체어 영역 8개는 전체 판독과 검사에서 빠져 있습니다.
-- 두 번째 공연장(국립극장 달오름)은 좌석 512개의 위치까지만 찾았고, 좌석 ID는 평가하지 않았습니다. 국립극장 도면을 Claude API로 읽는 실험은 계획만 커밋해 고정했고, 결과는 보고서에 아직 없습니다.
+- 두 번째 공연장(국립극장)에는 사람 정답이 하나도 없습니다. 좌석 위치를 찾고(달오름 512석, 해오름 1,209칸) 여러 Claude 모델이 번호를 같게 읽었지만, 이것도 판독기끼리의 일치이며 좌석 ID가 맞는지는 평가하지 않았습니다. 하늘은 범례 621석 중 494칸만 찾았고 놓친 비율을 모릅니다.
 
 ## 6. 다음에 하면 좋은 일
 
@@ -116,11 +116,10 @@ Python 테스트의 설치와 명령은 [README의 실험 실행](../README.md#�
 1. Vite를 8.4.2 이상으로 올리고 `npm test`·`npm run test:ui`를 다시 돌리기 (`package.json`, `pnpm-lock.yaml`)
 2. 사람이 화면을 보고 검토하고, 위 차이를 디자인 파일에 반영하기 ([시연 순서](technical/demo-walkthrough.md), [문서 목차](README.md)의 Figma 링크)
 3. 무대 크기 칸을 계산과 3D에 반영하거나 화면에서 빼기 (`src/operator.js`, `src/model.js`, `src/scene.js`의 `rebuildVenue`)
-4. 달오름 글자 묶음 42개에 사람이 이름을 붙이고 블라인드 표본으로 좌석 ID 평가하기 ([실험 가이드](../experiments/seatmap-pdf/experiment-guide.md)의 "Vector plans")
-5. 휠체어 영역 8개: 새 블라인드 정답부터 만든 뒤 지시문 고치기 ([실험 보고서](../experiments/seatmap-pdf/experiment-report.md)의 "현재 한계와 다음 할 일")
-6. 국립극장 API 판독 실험을 계획대로 마치고 보고서에 적기 ([사전 등록 계획](../experiments/seatmap-pdf/api-experiment-plan-ntok.md))
-7. 실제 GPU와 모바일 기기에서 5,000석 프레임 시간 재기 ([검증 기록](technical/verification-log.md))
-8. Windows 빌드가 라이선스 파일을 바뀐 것으로 만들지 않게 줄 끝 문자 규칙 정하기 (`scripts/prepare-ocr.mjs` 또는 `.gitattributes`)
+4. 국립극장 블라인드 정답 만들기: 해오름 60칸·하늘 40칸 표기, 달오름 글자 묶음 42개 이름 붙이기와 블라인드 표본 ([실험 보고서](../experiments/seatmap-pdf/experiment-report.md)의 "현재 한계와 다음 할 일", [실험 가이드](../experiments/seatmap-pdf/experiment-guide.md))
+5. 휠체어 영역 8개: 새 블라인드 정답부터 만든 뒤 지시문 고치기 (같은 보고서의 "현재 한계와 다음 할 일")
+6. 실제 GPU와 모바일 기기에서 5,000석 프레임 시간 재기 ([검증 기록](technical/verification-log.md))
+7. Windows 빌드가 라이선스 파일을 바뀐 것으로 만들지 않게 줄 끝 문자 규칙 정하기 (`scripts/prepare-ocr.mjs` 또는 `.gitattributes`)
 
 ## 7. 넘겨받는 사람이 알아야 할 규칙
 
