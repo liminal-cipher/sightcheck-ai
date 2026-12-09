@@ -24,8 +24,14 @@ Results, reasons and limits are in
   shapes and sorts their 1,309 glyphs into 42 shape classes; a person names
   each class once and `apply_glyph_names.py` composes every label. No person
   has named the classes yet, so no identity on this venue is evaluated.
-- Not measured: CV detection recall, position error, any identity outside ACC
-  theatres 1-3, and the NTOK image plans (Haeorum, Haneul).
+- NTOK image plans (Haeorum, Haneul) and the 2026-12-09 API runs:
+  `ntok_raster.py` finds 1,209 Haeorum number cells (+ 12 wheelchair icons)
+  and 494 Haneul boxes (the legend lists 621 seats). Claude read their numbers
+  in 17 runs and the Dalorum labels in 3 runs; every reader gave the same
+  numbers on almost every cell. With no human labels these are agreement
+  figures, not accuracy. Blind sheets (60 and 40 cells) are ready for labeling.
+- Not measured: CV detection recall, position error, and the accuracy of any
+  identity outside ACC theatres 1-3.
 
 ## Run locally
 
@@ -63,8 +69,8 @@ Private input files and cached audit results are intentionally absent from Git.
 Local inputs are grouped by venue: `input/<venue>/<hall>/<file>`, where `acc`
 holds ACC theatres 1-3 (`theatre-1`, `theatre-2`, `theatre-3`, the folders the
 scripts read) and `ntok` holds National Theater of Korea plans: the two
-`dalorum` vector PDFs are read by `extract_vector_seats.py`; no script reads the
-`haeorum` and `haneul` image PDFs yet. The independent PDF/image commands below work with locally supplied inputs;
+`dalorum` vector PDFs are read by `extract_vector_seats.py`, and the
+`haeorum` and `haneul` image PDFs by `ntok_raster.py`. The independent PDF/image commands below work with locally supplied inputs;
 the comparison runner additionally requires the saved `output/acc-audit`
 summary and per-PDF `seats.json` files. `audit_acc.py` and `write_acc_review.py`
 preserve the earlier audit workflow, not the improved algorithm. If recreating
@@ -359,6 +365,55 @@ Step 2 composes labels and runs the structure check:
 - `--names`, `--zones` and `--name` select other names files and the output
   infix, e.g. for an exercise run with an agent's unverified reading.
 
+## NTOK API runs (Haeorum, Haneul numbers; Dalorum labels)
+
+The preregistered plan, budget and every run's arguments are in
+[`api-experiment-plan-ntok.md`](api-experiment-plan-ntok.md); results are in
+the report's 2026-12-09 sections. All runs use `claude_preread.py` with
+`--cells` (see "Claude API runs" below) and write to the ignored
+`output/ntok-api/<plan>/<run>/`. The NTOK plans have no human labels yet, so
+the scorers report agreement between readers, never accuracy, until the
+blind sheets below are labeled.
+
+| Script | Purpose |
+| --- | --- |
+| `ntok_raster.py` | Extracts the JPEG inside the Haeorum or Haneul PDF, finds the white number cells (Haeorum also its blue wheelchair icons and row segments by position), and with `--ocr` reads every cell with the unchanged `local-ocr.mjs`. Writes `cells.json`, overlays and `ocr-readings.json` |
+| `make_ntok_items.py` | Draws the reader images (whole page with corner marks, crop with a red rectangle) and writes the item lists (`items-n1.json`, `items-n4.json`, the 150-cell sample, the N5 scaled copies; `--n10` the 36-px Haneul crops) and the blind sheets |
+| `score_ntok_readings.py` | `all`: number agreement between runs and with local OCR, the row-segment structure check, and which side the check flags where two readers differ; writes `output/ntok-api/scores.json`. `human`: right / wrong / abstained per reader against a blind result file |
+| `make_label_items.py` | Draws one item per Dalorum seat label (page and crop rendered from the vector PDF) into `output/ntok-api/dalorum/label-items.json` |
+| `score_label_readings.py` | Turns each Dalorum reading into one label string and measures glyph-class consistency, agreement with an unverified names file, the fields the label was carried in, and with `--compare-with` agreement with another run. Writes model-suggested names to `glyph-names.model-suggested.csv`, never to the owner's `glyph-names.csv` |
+
+```powershell
+& $seatmapPython experiments/seatmap-pdf/ntok_raster.py haeorum --ocr
+& $seatmapPython experiments/seatmap-pdf/ntok_raster.py haneul --ocr
+& $seatmapPython experiments/seatmap-pdf/make_ntok_items.py haeorum
+& $seatmapPython experiments/seatmap-pdf/make_ntok_items.py haneul
+& $seatmapPython experiments/seatmap-pdf/make_label_items.py
+# plan / submit / collect per run: see api-experiment-plan-ntok.md
+& $seatmapPython experiments/seatmap-pdf/score_ntok_readings.py all
+```
+
+`--max-cost` compares the limit with the `plan` upper estimate only (output
+tokens assumed with `--assume-output-tokens`). In the 2026-12-09 runs output
+was 1.0-6.9 times the 150 tokens per item the budget assumed, and four runs
+cost more than their `--max-cost`. Check actual cost at each `collect`.
+
+**Labeling the blind sheets.** Open `output/ntok-api/haeorum/blind-review.html`
+(60 cells) or `output/ntok-api/haneul/blind-review.html` (40 cells) in a
+browser. The page shows the cell's crop and plan context, never a model or OCR
+answer. Record seat or not, zone, row and number, then use "결과 저장" to
+download `<plan>-blind-review-result.json` and put it in the same folder.
+Score every run and local OCR against it (number and seat call only):
+
+```powershell
+& $seatmapPython experiments/seatmap-pdf/score_ntok_readings.py human --plan haeorum --labels experiments/seatmap-pdf/output/ntok-api/haeorum/haeorum-blind-review-result.json
+& $seatmapPython experiments/seatmap-pdf/score_ntok_readings.py human --plan haneul --labels experiments/seatmap-pdf/output/ntok-api/haneul/haneul-blind-review-result.json
+```
+
+For Dalorum, name the glyph classes first (see the vector-plan section above)
+without opening any `glyph-names.model-suggested.csv`, compare afterwards, then
+run `apply_glyph_names.py`. A Dalorum blind sample has not been built yet.
+
 ## JPEG reading comparison
 
 Blind labels come first so they can score both readers. This page draws a
@@ -641,7 +696,10 @@ inventory of a defined region; this tool does not estimate it from printed total
 The original recorded run passed 24 synthetic/contract/evaluation tests.
 On 2026-10-26, all 33 local tests passed, including the nine additional
 review-context tests. On 2026-11-20, all 69 Python tests passed; on
-2026-12-08, all 104, and all 129 after adding the vector-plan scripts. Actual
+2026-12-08, all 104, and all 129 after adding the vector-plan scripts. On
+2026-12-09, all 176 passed after adding the NTOK API scripts (`ntok_raster.py`,
+`make_ntok_items.py`, `score_ntok_readings.py`, `make_label_items.py`,
+`score_label_readings.py`); their tests use synthetic fixtures only. Actual
 seven-plan comparison checks
 that all previous IDs and text centers survive. Image overlays were inspected
 for unresolved glyphs, BOX/floor separation and blue-region handling; this is
