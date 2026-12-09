@@ -4,6 +4,8 @@
 
 [원본 저장소](https://github.com/PhrenO0/sightcheck-ai) · [문서 목차](docs/README.md) · [좌석 배치도 판독 실험 보고서](experiments/seatmap-pdf/experiment-report.md)
 
+프로젝트를 넘겨받았다면 [인수인계 안내](docs/handoff.md)부터 읽으세요.
+
 팀 제품의 원본은 [PhrenO0/sightcheck-ai](https://github.com/PhrenO0/sightcheck-ai)입니다. 이 fork에는 VLM(Vision-Language Model)의 출력(JSON)을 변환 API에 연결해 본 실험, 좌석 배치도 판독 실험, 홍보 영상 작업 자료가 함께 있습니다. 팀 제품 전체를 개인 단독 구현으로 뜻하지 않습니다.
 
 ![동일 눈높이에서 C3와 D3를 비교하는 시제품 화면](screenshots/compare.png)
