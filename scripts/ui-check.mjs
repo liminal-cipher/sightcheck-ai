@@ -638,7 +638,16 @@ async function operatorChecks(t, width, height) {
     const form = await page.call(() => ({ mode: document.querySelector('#publication-mode-demo').checked, rights: document.querySelector('#publication-rights').checked, reviewer: document.querySelector('#publication-reviewer').value }));
     if (!form.mode || !form.rights || form.reviewer !== 'UI 점검') throw new Error(`게시 입력이 채워지지 않았어요: ${JSON.stringify(form)}`);
     await page.click('#publish-form button[type="submit"]', { what: '2개 좌석 게시하기' });
-    await expectState(page, '게시 끝', operatorSnapshot, { message: isNull, panelTitle: '게시했어요', status: '게시 중 · 2개 좌석', toast: '검수 전 시연으로 게시했어요.' });
+    await expectState(page, '게시 끝', operatorSnapshot, { message: isNull, panelTitle: '게시했어요', status: '게시 중 · 2개 좌석', toast: '검수 전 시연으로 게시했어요.', ...scroll });
+    // The embed code box shows the whole code where the panel has room (1440×900);
+    // at 1280×720 it grows only into free space. The panel itself never scrolls.
+    await page.waitFor(`삽입 코드 칸이 ${wide ? '코드를 다 보여 주고 ' : ''}게시 패널은 스크롤되지 않아야 해요`, whole => {
+      const code = document.querySelector('#embed-code'), body = document.querySelector('#editor .panel-body');
+      if (!code || !body) return '삽입 코드 칸 없음';
+      if (body.scrollHeight > body.clientHeight) return `게시 패널이 ${body.scrollHeight - body.clientHeight}px 스크롤돼요`;
+      if (code.clientHeight < 78) return `삽입 코드 칸이 ${code.clientHeight}px로 3줄보다 낮아요`;
+      return !whole || code.scrollHeight <= code.clientHeight || `삽입 코드 칸 ${code.clientHeight}px, 코드 ${code.scrollHeight}px`;
+    }, [wide]);
     const links = await page.call(() => ({ viewer: document.querySelector('#viewer-url').value, integration: document.querySelector('a.link[href*="/integration.html"]')?.href }));
     if (!/\/viewer\.html\?publication=[a-f0-9-]+$/.test(links.viewer) || !links.integration) throw new Error(`게시 링크가 이상해요: ${JSON.stringify(links)}`);
     published = { labels, ...links, slug: new URL(links.viewer).searchParams.get('publication') };

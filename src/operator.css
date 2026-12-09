@@ -160,6 +160,11 @@ textarea.memo { height: 72px; padding: 10px 12px; }
 textarea.memo.tall { height: 96px; }
 /* The embed code reads as a read-only block in the UI font (38:497). */
 textarea.code { background: var(--color-surface); font: var(--type-body-small); word-break: break-all; }
+/* The whole embed code shows (field-sizing; elsewhere rows estimated from its
+   length) where the panel has room. Where it has not (1280x720) the box gives
+   way, down to 3 rows that scroll inside, so the panel itself never scrolls. */
+.code-field { min-height: 0; }
+.code-field textarea.code { flex: 0 1 auto; min-height: 80px; field-sizing: content; }
 .measures { display: flex; gap: 6px; }
 /* Name sits above the number so the number gets the box's full width;
    inline names left about 44 px, which cut values such as 8.0575. */

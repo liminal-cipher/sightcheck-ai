@@ -458,7 +458,7 @@ function publishedPanel(publication) {
   return `<div class="panel"><div class="panel-body"><h2 class="panel-title">게시했어요</h2>
     <p class="muted small">${escape(shortDate(publication.publishedAt))} 게시 · ${publication.mode === 'demo' ? '검수 전 시연' : '사진 확인 마친 좌석'}</p>
     <div class="field">${label('관객용 링크')}<div class="copy-row"><input class="input" id="viewer-url" readonly value="${escape(viewerUrl)}" aria-label="관객용 링크">${button('복사', 'copy-viewer', 'outline compact')}</div></div>
-    <div class="field">${label('예매 사이트에 넣을 코드')}<textarea class="input code" id="embed-code" readonly rows="3" aria-label="예매 사이트에 넣을 코드">${escape(iframe)}</textarea><div>${button('코드 복사', 'copy-embed', 'outline compact')}</div></div>
+    <div class="field code-field">${label('예매 사이트에 넣을 코드')}<textarea class="input code" id="embed-code" readonly rows="${Math.max(3, Math.ceil(iframe.length / 40))}" aria-label="예매 사이트에 넣을 코드">${escape(iframe)}</textarea><div>${button('코드 복사', 'copy-embed', 'outline compact')}</div></div>
     <hr class="rule">
     <a class="link" href="${escape(viewerUrl)}" target="_blank" rel="noopener">관객 화면 열어 보기 ↗</a>
     <a class="link" href="${escape(integrationUrl)}" target="_blank" rel="noopener">예매 화면 예시 열어 보기 ↗</a>
