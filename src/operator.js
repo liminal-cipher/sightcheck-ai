@@ -381,7 +381,7 @@ function targetPanel() {
 }
 
 // A chosen photo belongs to one show, seat and target: one picked for seat A and
-// then cancelled is never offered (or uploaded) for seat B.
+// then canceled is never offered (or uploaded) for seat B.
 const photoKey = () => state.event ? [state.event.id, currentSeat()?.label, state.targetId].join('\u0000') : '';
 function photoDraft() { return state.photos.get(photoKey()); }
 function currentModelHash() {

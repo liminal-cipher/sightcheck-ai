@@ -313,7 +313,7 @@ function planSnapshot() {
     overflow: { x: document.scrollingElement.scrollWidth - innerWidth, y: document.scrollingElement.scrollHeight - innerHeight },
   };
 }
-// Distinct colours in a 3D canvas: a blank or failed render has one or two.
+// Distinct colors in a 3D canvas: a blank or failed render has one or two.
 function sceneColors(frameSelector, containerSelector) {
   const d = frameSelector ? document.querySelector(frameSelector)?.contentDocument : document;
   const canvas = d?.querySelector(`${containerSelector} canvas`);
@@ -752,7 +752,7 @@ async function operatorChecks(t, width, height) {
     await expectState(page, '01 공간으로 돌아오기', operatorSnapshot, { ...saved, forms: has('space-form') });
   });
 
-  // Behaviour checks that need no second screen size run at 1440 only.
+  // Behavior checks that need no second screen size run at 1440 only.
   const wide = width === 1440;
   if (wide) await t.step(`${name}.form-memory`, '입력 기억: 공간 정보 → 좌석 높이 탭·02 배치 → 돌아와도 그대로', page, async () => {
     await page.click('[data-step="space"]', { what: '01 공간 단계' });

@@ -261,7 +261,7 @@ export class Page {
     }
   }
   // Clicks like a user: waits until the element is visible, enabled and not
-  // covered, then sends real mouse events to its centre. `frame` is the
+  // covered, then sends real mouse events to its center. `frame` is the
   // selector of a same-origin iframe that holds the element.
   async click(selector, { frame = null, what = selector, timeout } = {}) {
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
@@ -285,7 +285,7 @@ export class Page {
     }
     await this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
-  // The page-coordinate centre of an element a user could press now.
+  // The page-coordinate center of an element a user could press now.
   target(selector, { frame = null, what = selector, timeout } = {}) {
     return this.waitFor(`누를 수 있는 ${what}이(가) 나와야 해요`, (selector, frame) => {
       const host = frame ? document.querySelector(frame) : null;

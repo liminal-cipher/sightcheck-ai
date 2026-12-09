@@ -140,8 +140,8 @@ function renderPhoto() {
 }
 
 // Each blocking obstacle's name sits over the part of the target it hides,
-// like the "2층 난간" label in the design. The anchor is the on-screen centre
-// of that obstacle's blocked samples: an obstacle's own centre can fall
+// like the "2층 난간" label in the design. The anchor is the on-screen center
+// of that obstacle's blocked samples: an obstacle's own center can fall
 // outside the view (e.g. a rail just below a balcony seat's eye line).
 // Re-placed after every 3D render because dragging moves the camera.
 function placeLabels() {

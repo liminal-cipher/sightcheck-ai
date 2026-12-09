@@ -28,7 +28,7 @@ def _entry(s):
 
 
 def select_samples(review, count, seed, exclude=frozenset(), quotas=None):
-    """Seeded draw of JPEG samples, skipping already-labelled IDs.
+    """Seeded draw of JPEG samples, skipping already-labeled IDs.
 
     With quotas ({category: n}) the draw is stratified by the OCR sampling
     stratum, never by a reader's answer, so rare cells such as BOX seats are
@@ -121,7 +121,7 @@ def main():
     parser.add_argument('--count', type=int, default=30)
     parser.add_argument('--seed', type=int, default=20261114)
     parser.add_argument('--name', default='blind', help='File prefix; keep "blind" only for the original set')
-    parser.add_argument('--exclude', type=Path, help='Text file of already-labelled sample IDs to skip')
+    parser.add_argument('--exclude', type=Path, help='Text file of already-labeled sample IDs to skip')
     parser.add_argument('--quota', action='append', metavar='CATEGORY=N',
                         help='Stratified draw, e.g. --quota BOX-1=8; repeat per category')
     args = parser.parse_args()
