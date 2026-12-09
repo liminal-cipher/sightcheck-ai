@@ -292,6 +292,16 @@ test('audience metrics are counted in memory and written in batches',async t=>{
     await assert.rejects(repository.publication(publication.slug),e=>e.status===410);
   }finally{t.mock.restoreAll();syncBuiltinESMExports();}
 });
+test('close waits for a metrics write that is already running',async()=>{
+  const {dir,repository,event}=await fixture({metricFlushMs:20}),lock=path.join(dir,'state.lock');
+  const saved=(await repository.updateEvent(event.id,{expectedRevision:1,sessionLabel:'종료 회차'})).event,{publication}=await repository.publish(event.id,demoInput(saved));
+  // Another process holds the store, so the timed batch write is still waiting when close is called.
+  await writeFile(lock,'1\n');await repository.metric(publication.slug,{kind:'view'});await new Promise(r=>setTimeout(r,100));
+  let closed=false;const closing=repository.close().then(()=>{closed=true;});
+  await new Promise(r=>setTimeout(r,100));assert.equal(closed,false,'close must not resolve before the running write');
+  await rm(lock);await closing;
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir,'state.json'),'utf8')).publications[0].stats,{view:1,compare:0,ticket_out:0});
+});
 test('the metrics route is rate limited per publication',async()=>{
   const {repository,event}=await fixture(),{base,close}=await listen(createApiHandler({repository,metricLimit:3}));
   const saved=(await repository.updateEvent(event.id,{expectedRevision:1,sessionLabel:'제한 회차'})).event,{publication}=await repository.publish(event.id,demoInput(saved));

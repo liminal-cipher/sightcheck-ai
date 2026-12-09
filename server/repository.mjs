@@ -336,6 +336,8 @@ export class Repository {
       this.scheduleFlush();throw error;
     } finally {this.flushingMetrics=new Map();}
   }
-  close() {return this.flushMetrics();}
+  // Waits for writes already running (a timed metrics batch among them) before writing the rest:
+  // the server exits as soon as this resolves.
+  async close() {await this.queue;return this.flushMetrics();}
   eventStats(id) {return this.inspect(s=> {this.event(s,id);return {stats:s.publications.filter(p=>p.eventId===id).reduce((a,p)=>{for(const k of Object.keys(a))a[k]+=p.stats[k]+(this.pendingMetrics.get(p.slug)?.[k] || 0)+(this.flushingMetrics.get(p.slug)?.[k] || 0);return a;},{view:0,compare:0,ticket_out:0})};});}
 }
