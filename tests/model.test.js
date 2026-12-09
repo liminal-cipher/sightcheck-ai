@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_MODEL, getSeats, validateModel, analyzeSightline, getObstacles } from '../src/model.js';
+import { DEFAULT_MODEL, getSeats, validateModel, toVenueModel, analyzeSightline, getObstacles } from '../src/model.js';
 import { parseCandidates } from '../src/ocr.js';
 
 test('the front balcony railing blocks lower stage samples; rear row clears it', () => {
@@ -32,6 +32,18 @@ test('invalid dimensions, duplicate labels and executable URLs are rejected', ()
   assert.deepEqual(validateModel(DEFAULT_MODEL), DEFAULT_MODEL);
   for (const input of [{...DEFAULT_MODEL,railHeight:NaN}, {...DEFAULT_MODEL,seatSpacing:999}, {...DEFAULT_MODEL,ticketUrl:'javascript:alert(1)'}, {...DEFAULT_MODEL,labels:Array(20).fill('A1')}]) assert.throws(() => validateModel(input));
   assert.equal(validateModel({...DEFAULT_MODEL,ticketUrl:'https://example.com/tickets'}).ticketUrl,'https://example.com/tickets');
+});
+test('a v3 model refuses out-of-range stage values but fills in missing ones', () => {
+  const venue = toVenueModel(DEFAULT_MODEL);
+  assert.deepEqual([venue.stageWidth, venue.stageDepth, venue.stageHeight, venue.targetHeight], [8.6, 3.6, .6, 2.4]);
+  for (const [field, value] of [['stageWidth', 250], ['stageWidth', 1.9], ['stageDepth', 151], ['stageHeight', -0.1], ['stageHeight', 3.5], ['targetHeight', 0], ['stageWidth', '8'], ['stageDepth', NaN]])
+    assert.throws(() => validateModel({...venue, [field]: value}), error => error.field === field && /범위의 숫자여야 합니다/.test(error.message), `${field}=${value}`);
+  const bare = {...venue, stageWidth: undefined, stageDepth: undefined, targetHeight: undefined, stageHeight: null};
+  const filled = validateModel(bare);
+  assert.deepEqual([filled.stageWidth, filled.stageDepth, filled.stageHeight, filled.targetHeight], [8.6, 3.6, .6, 2.4]);
+  assert.equal(validateModel({...venue, stageWidth: 200, stageHeight: 0}).stageWidth, 200);
+  // Older schemas still convert: schema 1 has no stageHeight / targetHeight.
+  assert.equal(toVenueModel({...DEFAULT_MODEL, stageWidth: 12}).stageWidth, 12);
 });
 test('OCR candidates retain row-major order and ignore unrelated text and duplicates', () => {
   const words = [{text:'B2',bbox:{x0:60,y0:80,x1:90,y1:100}}, {text:'A2',bbox:{x0:60,y0:10,x1:90,y1:30}}, {text:'A1',bbox:{x0:10,y0:12,x1:40,y1:32}}, {text:'STAGE',bbox:{x0:1,y0:0,x1:80,y1:20}}, {text:'A1',bbox:{x0:10,y0:12,x1:40,y1:32}}];

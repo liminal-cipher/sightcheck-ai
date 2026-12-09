@@ -7,8 +7,8 @@ export class ServiceError extends Error {
   constructor(message,status=422,code='INVALID_INPUT',field) {super(message);this.status=status;this.code=code;if(field) this.field=field;}
 }
 const fail = (message,status,code,field) => {throw new ServiceError(message,status,code,field);};
-// src/model.js reports an invalid model with a plain Error; runtime failures are TypeError etc. or carry a system code.
-export const modelError = error => Object.getPrototypeOf(error)===Error.prototype && !('code' in error) ? new ServiceError(error.message) : error;
+// src/model.js reports an invalid model with a plain Error (some name the `field`); runtime failures are TypeError etc. or carry a system code.
+export const modelError = error => Object.getPrototypeOf(error)===Error.prototype && !('code' in error) ? new ServiceError(error.message,422,'INVALID_INPUT',typeof error.field==='string'?error.field:undefined) : error;
 const venueModel = input => {try {return toVenueModel(input);} catch(error) {throw modelError(error);}};
 const text = (value,name,max=100) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) fail(`${name}을(를) 1~${max}자로 입력하세요.`);

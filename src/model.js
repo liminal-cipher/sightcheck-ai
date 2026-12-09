@@ -53,6 +53,17 @@ export function validateModel(input) {
 }
 const bounded = (v,min,max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 const vector = (value,min,max) => Array.isArray(value) && value.length === 3 && value.every(v => bounded(v,min,max));
+// A missing stage field gets its default: a schema 1 model converted by toVenueModel has no
+// stageHeight or targetHeight. A value that is given must be in range; `field` names it for the API.
+const STAGE_FIELDS = [['stageWidth','무대 폭',2,200,8.6],['stageDepth','무대 깊이',1,150,3.6],['stageHeight','무대 높이',0,3,.6],['targetHeight','표본 영역 높이',.1,20,2.4]];
+function stageFields(input) {
+  return Object.fromEntries(STAGE_FIELDS.map(([key,name,min,max,fallback]) => {
+    const value = input[key];
+    if (value === undefined || value === null) return [key,fallback];
+    if (!bounded(value,min,max)) throw Object.assign(new Error(`${name}(${key}) 값은 ${min}~${max} 범위의 숫자여야 합니다.`),{field:key});
+    return [key,value];
+  }));
+}
 function validateVenueModel(input) {
   const base = validateModel({...DEFAULT_MODEL,name:input.name,ticketUrl:input.ticketUrl || '',version:input.version,updatedAt:input.updatedAt});
   if (!['theatre','cinema','stadium'].includes(input.venueType)) throw new Error('공간 유형을 선택하세요.');
@@ -77,8 +88,7 @@ function validateVenueModel(input) {
     ids.add(o.id); return {id:o.id,name:o.name.trim(),position:[...o.position],size:[...o.size],rotation:[...(o.rotation ?? [0,0,0])],layout:'all'};
   });
   return {...base,schemaVersion:3,venueType:input.venueType,seats,labels:[...labels],targets,activeTargetId:input.activeTargetId,obstacles,
-    stageWidth:bounded(input.stageWidth,2,200)?input.stageWidth:8.6,stageDepth:bounded(input.stageDepth,1,150)?input.stageDepth:3.6,
-    stageHeight:bounded(input.stageHeight,0,3)?input.stageHeight:.6,targetHeight:bounded(input.targetHeight,.1,20)?input.targetHeight:2.4,stageOffset:0,
+    ...stageFields(input),stageOffset:0,
     provenance:{source:'operator-geometry',reviewStatus:'needs_site_review'}};
 }
 export function toVenueModel(input = DEFAULT_MODEL) {

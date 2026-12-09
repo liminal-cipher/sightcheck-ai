@@ -169,6 +169,21 @@ test('every 404 answers NOT_FOUND; a wrong login token answers AUTH_FAILED',asyn
     assert.equal((await (await fetch(`${guarded.base}/api/v1/projects`)).json()).code,'AUTH_REQUIRED');
   }finally{await local.close();await guarded.close();}
 });
+test('the API refuses an out-of-range v3 stage size with 422 and its field',async()=>{
+  const {repository,event}=await fixture(),{base,close}=await listen(createApiHandler({repository}));
+  const patch=body=>fetch(`${base}/api/v1/events/${event.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  try {
+    for(const [field,value] of [['stageWidth',250],['stageDepth',.5],['stageHeight',4],['targetHeight',25]]) {
+      const response=await patch({expectedRevision:1,model:{...event.model,[field]:value}}),data=await response.json();
+      assert.equal(response.status,422,field);assert.equal(data.code,'INVALID_INPUT');assert.equal(data.field,field);assert.match(data.error,/범위의 숫자여야 합니다/);
+    }
+    const stored=(await repository.getProject(event.projectId)).project.events[0];
+    assert.equal(stored.revision,1);assert.equal(stored.model.stageWidth,8.6);
+    // A model without the optional stage fields is still accepted with defaults.
+    const {stageHeight,targetHeight,...older}=event.model,response=await patch({expectedRevision:1,model:{...older,stageWidth:9.5}}),saved=(await response.json()).event;
+    assert.equal(response.status,200);assert.deepEqual([saved.model.stageWidth,saved.model.stageHeight,saved.model.targetHeight],[9.5,.6,2.4]);
+  }finally{await close();}
+});
 test('login and metrics accept only small bodies; model routes keep the 3MB limit',async()=>{
   const {repository}=await fixture(),token='test-only-key-with-more-than-24-characters';
   const local=await listen(createApiHandler({repository})),guarded=await listen(createApiHandler({repository,adminToken:token,failureDelayMs:20}));
