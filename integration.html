@@ -35,6 +35,8 @@
          page's stylesheet so these rules win; wider screens are unchanged. -->
     <style>
       @media (max-width: 860px) {
+        /* Korean lines break between words, not inside them. */
+        body { word-break: keep-all; overflow-wrap: break-word; }
         .site-header { flex-wrap: wrap; gap: 4px 16px; padding: 14px 16px; }
         .site-steps span { margin: 0 6px; }
         .site-body { flex-direction: column; align-items: stretch; gap: 16px; padding: 16px; }
