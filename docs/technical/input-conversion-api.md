@@ -70,19 +70,21 @@ API는 **원본 사진을 받는 무조건적 image-to-3D 생성 API가 아니�
 | 상태 | `code` | 경우 |
 | --- | --- | --- |
 | 400 | `INVALID_INPUT` | JSON을 읽지 못함, 요청 주소(URL)를 해석하지 못함 |
-| 401 | `AUTH_REQUIRED` | 토큰 모드에서 로그인하지 않음. 틀린 토큰으로 로그인하면 401 `INVALID_INPUT` |
+| 401 | `AUTH_REQUIRED` | 토큰 모드에서 로그인하지 않았거나 `Authorization: Bearer` 헤더의 토큰이 틀림 |
+| 401 | `AUTH_FAILED` | 틀린 토큰으로 로그인(`POST /api/v1/auth`) |
 | 403 | `AUTH_REQUIRED` 또는 `INVALID_INPUT` | 로컬 모드에서 이 PC 밖이나 프록시를 거친 요청(`AUTH_REQUIRED`, 로그인 경로는 `INVALID_INPUT`), 다른 출처의 브라우저 요청(`INVALID_INPUT`) |
-| 404 | `NOT_FOUND` 또는 `INVALID_INPUT` | 공간 프로젝트·공연·게시·지울 원본 도면이 없거나 저장된 파일이 사라짐(`NOT_FOUND`), 없는 API 경로·복제할 공연 없음·저장소에 없는 사진 ID·공개 승인되지 않은 사진(`INVALID_INPUT`) |
+| 404 | `NOT_FOUND` | 없는 API 경로, 공간 프로젝트·공연·게시·복제할 공연·지울 원본 도면이 없음, 저장소에 없는 사진 ID, 저장된 파일이 사라짐, 공개 승인되지 않은 사진 |
 | 405 | `INVALID_INPUT` | 그 경로가 받지 않는 메서드 |
 | 409 | `REVISION_CONFLICT` | `expectedRevision`이 현재 공연과 다름 |
 | 409 | `STALE_EVIDENCE` | 대조하려는 사진이 지금 배치(구조물·좌석·관람 대상)에서 찍은 것이 아님 |
 | 410 | `PUBLICATION_STOPPED` | 게시를 멈췄거나, 배치·회차가 바뀌었거나, 게시한 좌석에 "차이 있음" 대조가 새로 남아 재검토 중 |
-| 413 | `INVALID_INPUT` | 본문 크기 한도 초과, 현장 사진의 data URL이 2.2MiB 초과 |
+| 413 | `INVALID_INPUT` | 본문 크기 한도 초과 |
+| 413 | `PHOTO_TOO_LARGE` | 현장 사진의 data URL이 2.2MiB 초과이거나 풀어 낸 사진이 1.5MiB 초과 |
 | 413 | `PLAN_IMAGE_TOO_LARGE` | 원본 도면 그림이 6MiB 초과 |
 | 415 | `INVALID_INPUT` | `Content-Type`이 JSON이 아님 |
-| 415 | `UNSUPPORTED_IMAGE` | 원본 도면 그림이 PNG·JPEG·WebP가 아님 |
+| 415 | `UNSUPPORTED_IMAGE` | 현장 사진이나 원본 도면 그림이 PNG·JPEG·WebP가 아님 |
 | 422 | `INVALID_INPUT` | 입력 값 문제(범위, 필수 값, 개수 한도 등) |
-| 422 | `INVALID_IMAGE` | 원본 도면 그림을 읽을 수 없거나 내용이 선언한 형식과 다름 |
+| 422 | `INVALID_IMAGE` | 현장 사진이나 원본 도면 그림을 읽을 수 없거나 내용이 선언한 형식과 다름 |
 | 422 | `REVIEW_REQUIRED` | 검수 게시에 필요한 "사진과 일치" 기록이 없는 좌석이 있음 |
 | 429 | `RATE_LIMITED` | 틀린 토큰 대기열이 가득 참, 한 게시의 관객 사용 기록이 1분에 300개를 넘음 |
 | 500 | `STORE_UNREADABLE` | 저장소 파일 `state.json`을 읽을 수 없음 |
@@ -183,6 +185,8 @@ ID(`:id`, `:slug`, `:assetId`)는 소문자 16진수와 `-`로 된 UUID다. "운
 - `seats`: 1~5,000석. 좌석마다 `label`, `x`, `z`, `floor`(바닥 높이), `row`, `section`, `yaw`(좌석이 향한 방향, °).
 - `targets`: 관람 대상 1~12개. 대상마다 `id`, `name`, 중심 `position`, 폭·높이 `size`, `rotation`(°). `activeTargetId`가 기본 대상이다.
 - `obstacles`: 설치물 150개 이하. 중심 `position`, 폭·높이·깊이 `size`, `rotation`(°)을 받는 회전 박스다. 휘어진·구멍 난·유리 난간은 그대로 표현하지 못한다.
+- 무대 크기 `stageWidth`(2~200m), `stageDepth`(1~150m), `stageHeight`(0~3m)와 `targetHeight`(0.1~20m): 값이 없거나 `null`이면 기본값(8.6, 3.6, 0.6, 2.4)을 넣는다. 값을 주었는데 범위 밖이거나 숫자가 아니면 422 `INVALID_INPUT`이고 `field`에 그 이름을 적는다. 운영자 화면의 **다른 도면 불러오기**도 같은 검사로 이런 파일을 거절한다.
+- 3에서 무대 크기 값은 가림 계산(`visible`·`distance`·`angle`)에 쓰이지 않는다. 관객 위젯의 3D 화면도 벽과 바닥을 좌석과 관람 대상의 위치로 정하므로 이 값을 쓰지 않는다. 쓰는 곳은 운영자 화면의 입력 칸과 3D 미리보기의 "무대 폭" 치수 표시, 그리고 1·2 모델을 3으로 바꿀 때 첫 관람 대상의 크기와 위치를 정하는 것이다.
 
 ### 공연장과 공연
 
@@ -193,7 +197,8 @@ ID(`:id`, `:slug`, `:assetId`)는 소문자 16진수와 `-`로 된 UUID다. "운
 
 ### 현장 사진과 대조
 
-- `POST /api/v1/events/:id/evidence` 본문: `expectedRevision`, `seatLabel`, `photoDataUrl`(JPEG·PNG·WebP data URL, 사진 1.5MiB 이하), `capturedAt`(`YYYY-MM-DD`), `eyeHeightM`(0.9~1.45), `lens`, `note`, `sharePhoto`(관객에게 보일지, 올릴 때만 정함), 선택 `targetId`. 공연마다 사진은 100개까지다.
+- `POST /api/v1/events/:id/evidence` 본문: `expectedRevision`, `seatLabel`, `photoDataUrl`(JPEG·PNG·WebP를 base64로 쓴 data URL, 풀었을 때 1.5MiB 이하), `capturedAt`(`YYYY-MM-DD`), `eyeHeightM`(0.9~1.45), `lens`, `note`, `sharePhoto`(관객에게 보일지, 올릴 때만 정함), 선택 `targetId`. 공연마다 사진은 100개까지다.
+- 사진 오류는 원본 도면 그림과 같은 방식으로 답하고 `field`는 `photoDataUrl`이다. data URL이 2.2MiB를 넘거나 풀어 낸 사진이 1.5MiB를 넘으면 413 `PHOTO_TOO_LARGE`, JPEG·PNG·WebP가 아니면 415 `UNSUPPORTED_IMAGE`, base64 data URL이 아니거나 내용이 형식과 맞지 않으면 422 `INVALID_IMAGE`, 사진이 없으면 422 `INVALID_INPUT`이다. 413 `INVALID_INPUT`은 요청 본문 전체가 3MiB를 넘을 때뿐이다.
 - `POST /api/v1/events/:id/reviews` 본문: `expectedRevision`, `evidenceId`, `status`(`matched` 또는 `mismatch`), `note`. 사진을 찍은 뒤 배치가 바뀌었으면 409 `STALE_EVIDENCE`다. 공연마다 대조 기록은 1,000개까지다.
 - 게시 중인 좌석과 관람 대상에 `mismatch`를 남기면 그 게시는 재검토 상태가 되어 410으로 멈춘다.
 
@@ -203,7 +208,7 @@ ID(`:id`, `:slug`, `:assetId`)는 소문자 16진수와 `-`로 된 UUID다. "운
 - `reviewed`는 고른 좌석마다, 지금 배치와 기본 관람 대상에 대한 마지막 대조가 `matched`이고 그 대조의 사진이 눈높이 1.2m로 찍은 것이어야 한다. 하나라도 없으면 422 `REVIEW_REQUIRED`이며 좌석을 걸러 주지 않는다. `reviewed` 게시에는 기본 관람 대상만 들어간다.
 - `demo`는 사진 대조 없이 게시한다. 관객 화면에 시연이라는 표시는 따로 나오지 않는다.
 - 게시할 때마다 새 `slug`가 생기고 같은 공연의 예전 게시는 멈춘다. 멈춘 게시는 오래된 링크에 410을 답하고 사용 횟수를 합산하는 데 필요한 값만 남긴다.
-- 게시는 그 시점 모델의 복사본에서 고른 좌석만 담는다. 배치(좌석·관람 대상·설치물·공간 종류)나 적용 회차가 바뀌면 게시가 멈춘다(410). 사진, `matched` 대조, 원본 도면 그림을 더하거나 공연 이름을 바꾸는 것만으로는 멈추지 않는다.
+- 게시는 그 시점 모델의 복사본에서 고른 좌석만 담는다. 배치(좌석·관람 대상·설치물·공간 종류)나 적용 회차가 바뀌면 게시가 멈춘다(410). 사진, `matched` 대조, 원본 도면 그림을 더하거나 공연 이름을 바꾸는 것만으로는 멈추지 않는다. 무대 크기(`stageWidth`·`stageDepth`·`stageHeight`·`targetHeight`)를 바꿔도 멈추지 않는다. 3에서는 이 값이 계산에도 관객 위젯의 3D 화면에도 쓰이지 않기 때문이다(위 `schemaVersion` 3 참고).
 - `npm start`로 띄운 서버는 `/viewer.html`에 `Content-Security-Policy: frame-ancestors 'self'`와 `allowedOrigins`를 붙인다. 적은 사이트에서만 위젯을 iframe으로 넣을 수 있다.
 
 ### 관객용 경로
@@ -249,11 +254,11 @@ ID(`:id`, `:slug`, `:assetId`)는 소문자 16진수와 `-`로 된 UUID다. "운
 
 ## 검증 범위
 
-`npm test`(2026-12-09 기준 64개)가 이 문서의 계약을 확인한다. 주요 파일은 다음과 같다.
+`npm test`(2026-12-09 기준 68개)가 이 문서의 계약을 확인한다. 주요 파일은 다음과 같다.
 
 - [conversion.test.js](../../tests/conversion.test.js): 도면→기존 모델 좌표·가림 일치, 회전/이동 불변, 사진만 있는 입력·높이 누락·미검토·중복 거부, 검수 상태 위조 불신, HTTP 변환/계산/오류 응답.
-- [workflow.test.js](../../tests/workflow.test.js): 저장·복제, 동시 수정 거절, 게시와 재검토, 인증·쿠키·출처 검사, 프록시 요청, 틀린 토큰 지연, 본문 크기, 오류 문장 숨김, 여러 프로세스의 잠금, 저장 실패 정리, 손상된 저장소, 사용 기록 모음과 제한, 멈춘 게시 정리.
-- [plan-image.test.js](../../tests/plan-image.test.js): 원본 도면 그림의 저장·교체·삭제, 오류 코드와 `field`, 토큰 모드 인증, 게시에 들어가지 않음, 저장 실패 때 파일 정리.
+- [workflow.test.js](../../tests/workflow.test.js): 저장·복제, 동시 수정 거절, 게시와 재검토, 인증·쿠키·출처 검사, 프록시 요청, 틀린 토큰 지연과 `AUTH_FAILED`, 모든 404의 `NOT_FOUND`, 범위 밖 무대 크기의 422와 `field`, 본문 크기, 오류 문장 숨김, 여러 프로세스의 잠금, 저장 실패 정리, 손상된 저장소, 사용 기록 모음과 제한, 멈춘 게시 정리.
+- [plan-image.test.js](../../tests/plan-image.test.js): 원본 도면 그림의 저장·교체·삭제, 그림과 현장 사진의 오류 코드와 `field`, 토큰 모드 인증, 게시에 들어가지 않음, 저장 실패 때 파일 정리.
 - [plan-view.test.js](../../tests/plan-view.test.js): 운영자 화면의 원본 도면 보기(맞춤·확대 단계·끌기 범위), 올리기 전 형식·크기·가로세로 확인, 그림만 바뀐 버전을 편집 충돌로 보지 않는 규칙.
 - `dev-server.test.js`, `serve.test.js`: 개발 서버의 CORS·데이터 폴더 차단, `serve.mjs`의 서버 번들 차단과 잘못된 URL 처리.
 
