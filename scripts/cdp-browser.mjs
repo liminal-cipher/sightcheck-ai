@@ -266,6 +266,22 @@ export class Page {
     await this.call(selector => { const el = document.querySelector(selector); el.focus(); el.select?.(); }, selector);
     await this.send('Input.insertText', { text });
   }
+  // Puts files (absolute paths) on a file input, as choosing them in the file
+  // dialog does; the page gets its input and change events.
+  async setFiles(selector, files) {
+    const { result } = await this.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+    if (!result.objectId) throw new Error(`파일 입력 ${selector}이(가) 없어요.`);
+    await this.send('DOM.setFileInputFiles', { files, objectId: result.objectId });
+  }
+  // Presses a key on the focused element (e.g. Tab, Escape). Headless Chrome
+  // sends key events only to the tab in front, so this page comes first.
+  async press(key, { code = key, keyCode, shift = false } = {}) {
+    await this.send('Page.bringToFront');
+    const codes = { Tab: 9, Escape: 27, Enter: 13 };
+    const base = { key, code, windowsVirtualKeyCode: keyCode ?? codes[key] ?? 0, modifiers: shift ? 8 : 0 };
+    await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  }
   async screenshot(file) {
     const { data } = await this.send('Page.captureScreenshot', { format: 'png' });
     await writeFile(file, Buffer.from(data, 'base64'));

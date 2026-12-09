@@ -9,7 +9,7 @@
 // Node, bad option, server did not start), 3 no browser found, 130 interrupted.
 import { spawn } from 'node:child_process';
 import { existsSync, statSync, readdirSync } from 'node:fs';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -154,7 +154,8 @@ async function livePublication(api) {
 }
 
 // A small RGB gradient PNG made here, so the check needs no image file.
-function testPng(width = 64, height = 40) {
+// `pixel(x, y)` gives other pictures (the seat plan below).
+function testPng(width = 64, height = 40, pixel = (x, y) => [40 + x * 3, 60 + y * 3, 120]) {
   const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
   const crc = bytes => { let c = 0xffffffff; for (const b of bytes) c = table[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
   const chunk = (type, data) => {
@@ -166,8 +167,19 @@ function testPng(width = 64, height = 40) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2; // 8-bit RGB
   const rows = Buffer.alloc((width * 3 + 1) * height);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rows.set([40 + x * 3, 60 + y * 3, 120], y * (width * 3 + 1) + 1 + x * 3);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rows.set(pixel(x, y), y * (width * 3 + 1) + 1 + x * 3);
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+// A seat plan picture: a stage bar over blocks of seats on a 40 px grid, framed
+// so panning to an edge is visible in screenshots.
+function planPng(width, height, tint) {
+  return testPng(width, height, (x, y) => {
+    if (x < 4 || y < 4 || x >= width - 4 || y >= height - 4) return tint;
+    if (y > 40 && y < 90 && x > width * .3 && x < width * .7) return [140, 140, 140];
+    const cx = x % 40, cy = y % 40;
+    if (y > 140 && y < height - 40 && x > 40 && x < width - 40 && cx > 8 && cx < 32 && cy > 10 && cy < 30) return (Math.floor(x / 40) + Math.floor(y / 40)) % 7 ? [190, 190, 190] : tint;
+    return cx === 0 || cy === 0 ? [228, 228, 228] : [255, 255, 255];
+  });
 }
 
 // What the widget should show for a seat, from the same code the widget runs.
@@ -228,6 +240,39 @@ function operatorSnapshot() {
     dialog: dialog.open ? text('#dialog .dialog-title') : null,
     submit: text('#editor button[type="submit"]'),
     overflow: { x: scroller.scrollWidth - innerWidth, y: scroller.scrollHeight - innerHeight },
+    mapView: document.querySelector('[data-map-view][aria-pressed="true"]')?.dataset.mapView ?? null,
+    mapCaption: text('#seat-map .seat-map-caption'),
+  };
+}
+// The seat-map panel's picture view and the 크게 보기 dialog.
+function planSnapshot() {
+  const q = selector => document.querySelector(selector);
+  const shown = el => !!el && !el.closest('[hidden]') && el.getClientRects().length > 0;
+  const view = root => !root ? {} : {
+    state: root.dataset.state, level: root.querySelector('.plan-view__level').textContent,
+    out: root.querySelector('[data-action="out"]').disabled, in: root.querySelector('[data-action="in"]').disabled, fit: root.querySelector('[data-action="fit"]').disabled,
+    hint: shown(root.querySelector('.plan-view__hint')),
+    // Fitted: the whole picture shows and fills the panel in one direction.
+    fitted: (() => { const img = root.querySelector('.plan-view__image')?.getBoundingClientRect(), box = root.getBoundingClientRect(); return !!img && img.width <= box.width + 1 && img.height <= box.height + 1 && (Math.abs(img.width - box.width) <= 1.5 || Math.abs(img.height - box.height) <= 1.5); })(),
+  };
+  const panel = view(shown(q('#plan-host')) ? q('#plan-host .plan-view') : null), dialog = view(q('#plan-dialog[open] .plan-view'));
+  const body = q('#seat-map-body'), empty = q('#plan-empty');
+  const active = document.activeElement;
+  return {
+    mapView: q('[data-map-view][aria-pressed="true"]')?.dataset.mapView ?? null, caption: q('#seat-map .seat-map-caption')?.textContent ?? null,
+    enlarge: shown(q('[data-action="open-plan"]')), tools: shown(q('#seat-map .seat-tools')), legend: shown(q('#seat-map .legend')),
+    mapScroll: shown(body) ? body.scrollHeight - body.clientHeight : 0,
+    empty: shown(empty) ? empty.querySelector('.plan-empty-text p').textContent : null, emptyScroll: shown(empty) ? empty.scrollHeight - empty.clientHeight : 0,
+    notice: shown(q('#plan-notice')) ? q('#plan-notice').textContent.trim() : null,
+    panelState: panel.state ?? null, panelLevel: panel.level ?? null, panelHint: panel.hint ?? null, panelOut: panel.out ?? null, panelFit: panel.fit ?? null, panelFitted: panel.fitted ?? null,
+    dialogTitle: q('#plan-dialog').open ? q('#plan-dialog-name').textContent : null, dialogState: dialog.state ?? null, dialogLevel: dialog.level ?? null, dialogHint: dialog.hint ?? null,
+    dialogMessage: q('#plan-dialog[open] .dialog-message')?.textContent.trim() ?? null,
+    confirm: q('#dialog').open ? q('#dialog .dialog-title').textContent : null,
+    toast: q('#toast').hidden ? null : q('#toast').textContent.trim(), toastInDialog: !!q('#plan-dialog #toast'), status: q('#save-status').textContent.trim(),
+    focus: active?.id || active?.dataset?.action || active?.dataset?.mapView || active?.className || null,
+    focusRing: (() => { const label = active?.id ? q(`label[for="${active.id}"]`) : null; return getComputedStyle(label || active).outlineStyle; })(),
+    downloads: performance.getEntriesByType('resource').filter(e => e.name.includes('/api/v1/assets/')).length,
+    overflow: { x: document.scrollingElement.scrollWidth - innerWidth, y: document.scrollingElement.scrollHeight - innerHeight },
   };
 }
 // Distinct colours in a 3D canvas: a blank or failed render has one or two.
@@ -390,9 +435,28 @@ async function operatorChecks(t, width, height) {
   for (const [id, label, expected] of steps) {
     await t.step(`${name}.step-${id}`, `${label} 열기${width === 1280 ? ' (페이지 스크롤 없음)' : ''}`, page, async () => {
       await page.click(`[data-step="${id}"]`, { what: `${label} 단계` });
-      await expectState(page, `${label} 화면`, operatorSnapshot, { message: isNull, step: id, studioStep: `step-${id}`, ...expected, ...scroll });
+      await expectState(page, `${label} 화면`, operatorSnapshot, { message: isNull, step: id, studioStep: `step-${id}`, mapView: 'seats', mapCaption: notNull, ...expected, ...scroll });
     });
   }
+
+  // Each step and tab: seat tools and legend still fit under the toolbar, and
+  // the picture view hides them and shows the empty state without a page scroll.
+  await t.step(`${name}.plan-toolbar`, '좌석도 전환: 모든 단계·탭에서 좌석 ↔ 원본 도면, 도구와 범례는 좌석에만', page, async () => {
+    const places = [['space', 'info', '01 공간 · 공간 정보'], ['space', 'floor', '01 공간 · 좌석 높이'], ['layout', null, '02 배치'], ['review', null, '03 대조'], ['publish', null, '04 게시']];
+    const fits = named('좌석도 안에서 스크롤 없음', got => got <= 0);
+    for (const [step, tab, where] of places) {
+      await page.click(`[data-step="${step}"]`, { what: `${where} 단계` });
+      if (tab && (await page.call(tab => document.querySelector(`[data-tab="space:${tab}"]`)?.getAttribute('aria-selected'), tab)) !== 'true') await page.click(`[data-tab="space:${tab}"]`, { what: `${where} 탭` });
+      const seats = await expectState(page, `${where}: 좌석`, planSnapshot, { mapView: 'seats', caption: notNull, enlarge: false, mapScroll: fits, overflow: noScroll });
+      const toolsBefore = seats.tools, legendBefore = seats.legend;
+      await page.click('[data-map-view="plan"]', { what: `${where}: 원본 도면` });
+      await expectState(page, `${where}: 원본 도면 없음`, planSnapshot, { mapView: 'plan', caption: '', tools: false, legend: false, empty: '원본 도면이 아직 없어요', emptyScroll: named('빈 안내가 잘리지 않음', got => got <= 0), overflow: noScroll });
+      await page.click('[data-map-view="seats"]', { what: `${where}: 좌석` });
+      await expectState(page, `${where}: 다시 좌석`, planSnapshot, { mapView: 'seats', tools: toolsBefore, legend: legendBefore });
+    }
+    await page.click('[data-step="space"]', { what: '01 공간 단계' });
+    if ((await page.call(() => document.querySelector('[data-tab="space:info"]')?.getAttribute('aria-selected'))) !== 'true') await page.click('[data-tab="space:info"]', { what: '공간 정보 탭' });
+  });
 
   // Behaviour checks that need no second screen size run at 1440 only.
   const wide = width === 1440;
@@ -546,6 +610,13 @@ async function operatorChecks(t, width, height) {
     const labels = await page.call(() => [...document.querySelectorAll('#seat-map .seat[data-seat-mode="publish"]')].slice(0, 2).map(b => b.dataset.seat));
     for (const label of labels) await page.click(`#seat-map .seat[data-seat="${attr(label)}"]`, { what: `좌석 ${label}` });
     await expectState(page, '좌석 2개 고름', operatorSnapshot, { message: isNull, submit: '2개 좌석 게시하기' });
+    // The seat tools and legend still fit under the map toolbar; the picture view hides them and keeps the choice.
+    const fits = { mapScroll: named('좌석도 안에서 스크롤 없음', got => got <= 0), ...scroll };
+    await expectState(page, '게시할 좌석 고르기', planSnapshot, { mapView: 'seats', tools: true, legend: true, ...fits });
+    await page.click('[data-map-view="plan"]', { what: '원본 도면' });
+    await expectState(page, '게시 단계의 원본 도면', planSnapshot, { mapView: 'plan', tools: false, legend: false, empty: notNull, ...fits });
+    await page.click('[data-map-view="seats"]', { what: '좌석' });
+    await expectState(page, '다시 좌석', operatorSnapshot, { mapView: 'seats', submit: '2개 좌석 게시하기' });
     await page.click('label[for="publication-mode-demo"]', { what: '검수 전 시연으로 공개' });
     await page.fill('#publication-reviewer', 'UI 점검');
     await page.click('label[for="publication-rights"]', { what: '게시 권한 확인' });
@@ -572,6 +643,137 @@ async function operatorChecks(t, width, height) {
     await viewer.goto(published.integration);
     await viewer.waitFor('예매 화면 예시에 게시한 2개 좌석이 나와야 해요', want => JSON.stringify([...document.querySelectorAll('#seats .seat')].map(b => b.dataset.label)) === want || document.querySelector('#status').textContent, [JSON.stringify(published.labels)]);
     await expectState(viewer, '예매 화면 예시의 위젯', widgetSnapshot, { panel: '좌석을 골라 주세요', frameHeight: heightSynced }, [FRAME]);
+  });
+
+  if (wide) await planChecks(t, page, name, published);
+}
+
+// The seat plan picture: upload through the panel's file input, zoom, the
+// 크게 보기 dialog, replace, delete, and privacy. Runs on the operator page
+// after the publication of the steps above exists.
+async function planChecks(t, page, name, published) {
+  const saved = { message: isNull, status: '모든 변경 저장됨' };
+  const files = {
+    first: path.join(resources.tempDir, '오름아트홀-1층-좌석배치도.png'),
+    second: path.join(resources.tempDir, '바꾼-도면-세로.png'),
+    wrong: path.join(resources.tempDir, '도면.gif'),
+  };
+  await writeFile(files.first, planPng(1600, 1000, [176, 18, 44]));
+  await writeFile(files.second, planPng(900, 1300, [14, 107, 117]));
+  await writeFile(files.wrong, Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(40)]));
+  const server = () => demoEvent(t.api);
+  let typed;
+  // Asset downloads so far (03 대조 may have loaded photos): each picture is fetched once.
+  let fetched = 0;
+  const downloads = count => named(`원본 도면 ${count}번 받음`, got => got === fetched + count);
+  // The widget-link step put its own tab in front; input to a tab behind it is slow.
+  await page.send('Page.bringToFront');
+
+  await t.step(`${name}.plan-empty`, '원본 도면 없음: 빈 안내, 키보드로 올리기 버튼에 초점', page, async () => {
+    await page.click('[data-step="space"]', { what: '01 공간 단계' });
+    await page.click('[data-map-view="plan"]', { what: '원본 도면' });
+    fetched = (await expectState(page, '원본 도면 없음', planSnapshot, { mapView: 'plan', empty: '원본 도면이 아직 없어요', enlarge: false, notice: isNull })).downloads;
+    await page.press('Tab');
+    await expectState(page, '올리기 버튼에 키보드 초점', planSnapshot, { focus: 'plan-file', focusRing: 'solid' });
+  });
+
+  await t.step(`${name}.plan-upload`, '올리기: 저장 안 한 입력은 그대로(저장도 안 됨), 맞춤 100%, 게시는 그대로이고 공개 자료에 없음', page, async () => {
+    const before = await server();
+    typed = 'UI 점검 · 도면 올리는 동안 쓴 회차';
+    await page.fill('#event-session', typed);
+    await expectState(page, '입력한 뒤', operatorSnapshot, { message: isNull, status: '저장하지 않은 변경이 있어요' });
+    await page.setFiles('#plan-file', [files.first]);
+    // The toast lasts 4.5 s, so it is checked before the picture has to be ready.
+    await expectState(page, '올렸다는 안내', planSnapshot, { toast: '원본 도면을 올렸어요.' });
+    await expectState(page, '올린 뒤', planSnapshot, { caption: '오름아트홀-1층-좌석배치도.png', enlarge: true, empty: isNull, panelState: 'ready', panelLevel: '100%', panelOut: true, panelFit: true, panelHint: false, panelFitted: true, status: '저장하지 않은 변경이 있어요', downloads: downloads(1) });
+    const kept = await fieldValue(page, '#event-session');
+    if (kept !== typed) throw new Error(`올린 뒤 적용 회차가 "${kept}"예요 (기대 "${typed}").`);
+    const after = await server();
+    if (!after.planImage || after.planImage.name !== '오름아트홀-1층-좌석배치도.png') throw new Error(`서버에 원본 도면이 없어요: ${JSON.stringify(after.planImage)}`);
+    if (after.sessionLabel !== before.sessionLabel) throw new Error(`입력한 회차가 함께 저장됐어요: "${after.sessionLabel}"`);
+    if (after.revision !== before.revision + 1) throw new Error(`리비전이 ${before.revision} → ${after.revision}이에요 (기대 +1).`);
+    // The picture is operator-only: the live publication keeps working and never carries it.
+    const response = await fetch(`${t.base}/api/v1/publications/${published.slug}`), body = await response.text();
+    if (response.status !== 200) throw new Error(`도면을 올린 뒤 게시가 ${response.status}로 멈췄어요.`);
+    if (body.includes(after.planImage.assetId) || body.includes('planImage') || body.includes('좌석배치도')) throw new Error('공개 게시 자료에 원본 도면이 들어 있어요.');
+    const leak = await fetch(`${t.base}/api/v1/publications/${published.slug}/assets/${after.planImage.assetId}`);
+    if (leak.status !== 404) throw new Error(`공개 사진 주소로 원본 도면이 열려요 (${leak.status}).`);
+  });
+
+  await t.step(`${name}.plan-zoom`, '확대: + → 150%와 끌기 안내, − → 100%, 맞춤, 다시 200%', page, async () => {
+    await page.click('#plan-host [data-action="in"]', { what: '확대' });
+    await expectState(page, '150%', planSnapshot, { panelLevel: '150%', panelHint: true, panelOut: false, panelFit: false });
+    await page.click('#plan-host [data-action="out"]', { what: '축소' });
+    await expectState(page, '100%', planSnapshot, { panelLevel: '100%', panelHint: false, panelOut: true });
+    await page.click('#plan-host [data-action="in"]', { what: '확대' });
+    await page.click('#plan-host [data-action="in"]', { what: '확대' });
+    await expectState(page, '200%', planSnapshot, { panelLevel: '200%', panelHint: true });
+    await page.click('#plan-host [data-action="fit"]', { what: '맞춤' });
+    await expectState(page, '맞춤', planSnapshot, { panelLevel: '100%', panelHint: false, panelFit: true, panelFitted: true });
+    await page.click('#plan-host [data-action="in"]', { what: '확대' });
+    await page.click('#plan-host [data-action="in"]', { what: '확대' });
+    await expectState(page, '다시 200%', planSnapshot, { panelLevel: '200%', panelHint: true });
+  });
+
+  await t.step(`${name}.plan-dialog`, '크게 보기: 같은 그림을 다시 받지 않음, 확대, Esc로 닫으면 버튼으로 초점, 패널 확대는 그대로', page, async () => {
+    await page.click('[data-action="open-plan"]', { what: '크게 보기' });
+    await expectState(page, '크게 보기 창', planSnapshot, { dialogTitle: '오름아트홀-1층-좌석배치도.png', dialogState: 'ready', dialogLevel: '100%', dialogHint: false, downloads: downloads(1), focus: 'plan-view__viewport' });
+    await page.click('#plan-dialog [data-action="in"]', { what: '창의 확대' });
+    await page.click('#plan-dialog [data-action="in"]', { what: '창의 확대' });
+    await page.click('#plan-dialog [data-action="in"]', { what: '창의 확대' });
+    await expectState(page, '창 300%', planSnapshot, { dialogLevel: '300%', dialogHint: true });
+    await page.press('Escape');
+    await expectState(page, '창 닫힘', planSnapshot, { dialogTitle: isNull, focus: 'open-plan', panelLevel: '200%' });
+  });
+
+  await t.step(`${name}.plan-replace`, '다른 그림으로 바꾸기: 그 사이 다른 저장이 있어도 충돌 없이 바뀌고 이전 파일은 사라짐', page, async () => {
+    await page.click('[data-action="open-plan"]', { what: '크게 보기' });
+    await expectState(page, '크게 보기 창', planSnapshot, { dialogState: 'ready' });
+    // Another session saves without changing the layout: the page's revision is
+    // stale, so the upload gets 409, loads the latest version and sends again.
+    const stale = await server();
+    const before = stale.planImage;
+    await t.api(`/events/${stale.id}`, { method: 'PATCH', body: { expectedRevision: stale.revision } });
+    page.allowRequest(new RegExp(`/api/v1/events/${stale.id}/plan-image$`), 409);
+    await page.setFiles('#plan-file-replace', [files.second]);
+    await expectState(page, '바꿨다는 안내', planSnapshot, { toast: '원본 도면을 바꿨어요.', toastInDialog: true });
+    await expectState(page, '바꾼 뒤', planSnapshot, { dialogTitle: '바꾼-도면-세로.png', dialogState: 'ready', dialogLevel: '100%', dialogMessage: isNull, caption: '바꾼-도면-세로.png', downloads: downloads(2) });
+    await expectState(page, '충돌 안내 없음', operatorSnapshot, { message: isNull, status: '저장하지 않은 변경이 있어요' });
+    const after = (await server()).planImage;
+    if (after?.name !== '바꾼-도면-세로.png' || after.assetId === before.assetId) throw new Error(`서버의 원본 도면: ${JSON.stringify(after)}`);
+    const old = await fetch(`${t.base}/api/v1/assets/${before.assetId}`);
+    if (old.status !== 404) throw new Error(`바꾸기 전 파일이 아직 열려요 (${old.status}).`);
+    page.allowRequest(new RegExp(`/api/v1/assets/${before.assetId}$`), 404);
+  });
+
+  await t.step(`${name}.plan-delete`, '지우기: 확인 창에서 취소하면 그대로, 지우면 빈 안내', page, async () => {
+    await page.click('#plan-dialog [data-action="delete-plan"]', { what: '지우기' });
+    await expectState(page, '지우기 확인 창', planSnapshot, { confirm: '원본 도면을 지울까요?', dialogTitle: '바꾼-도면-세로.png' });
+    await page.click('#dialog [data-action="close-dialog"]', { what: '확인 창의 취소' });
+    await expectState(page, '취소한 뒤', planSnapshot, { confirm: isNull, dialogTitle: '바꾼-도면-세로.png', dialogState: 'ready' });
+    if (!(await server()).planImage) throw new Error('취소했는데 서버에서 원본 도면이 지워졌어요.');
+    await page.click('#plan-dialog [data-action="delete-plan"]', { what: '지우기' });
+    await expectState(page, '지우기 확인 창', planSnapshot, { confirm: '원본 도면을 지울까요?' });
+    await page.click('#dialog [data-action="confirm-delete-plan"]', { what: '확인 창의 지우기' });
+    await expectState(page, '지웠다는 안내', planSnapshot, { toast: '원본 도면을 지웠어요.' });
+    await expectState(page, '지운 뒤', planSnapshot, { confirm: isNull, dialogTitle: isNull, empty: '원본 도면이 아직 없어요', enlarge: false, caption: '', focus: 'plan-file' });
+    if ((await server()).planImage) throw new Error('서버에 원본 도면이 남아 있어요.');
+  });
+
+  await t.step(`${name}.plan-wrong-type`, 'GIF를 고르면 패널 안에 안내, 서버에 보내지 않음', page, async () => {
+    const before = await server();
+    await page.setFiles('#plan-file', [files.wrong]);
+    await expectState(page, '형식 안내', planSnapshot, { notice: '원본 도면을 올리지 못했어요 PNG, JPG, WebP 그림만 올릴 수 있어요.', empty: '원본 도면이 아직 없어요' });
+    if ((await server()).revision !== before.revision) throw new Error('잘못된 그림을 서버에 보냈어요.');
+  });
+
+  await t.step(`${name}.plan-then-save`, '도면을 바꾼 뒤에도 저장은 충돌 없이 됨, 입력한 회차도 저장', page, async () => {
+    const kept = await fieldValue(page, '#event-session');
+    if (kept !== typed) throw new Error(`적용 회차가 "${kept}"예요 (기대 "${typed}").`);
+    await page.click('[data-map-view="seats"]', { what: '좌석' });
+    await page.click('#space-form button[type="submit"]', { what: '저장 버튼' });
+    await expectState(page, '저장 끝', operatorSnapshot, { ...saved, toast: '공간 정보를 저장했어요.', mapView: 'seats' });
+    if ((await server()).sessionLabel !== typed) throw new Error('입력한 회차가 저장되지 않았어요.');
   });
 }
 
