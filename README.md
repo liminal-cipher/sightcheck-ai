@@ -180,7 +180,7 @@ npm run build
 npm run test:ui
 ```
 
-화면이 제대로 동작하는지는 `npm run build` 뒤 `npm run test:ui`로 확인합니다. 헤드리스 Chrome이 빌드된 앱을 직접 눌러 보며 관객 위젯(좌석 고르기, 두 좌석 비교와 비교 끝내기, 게시하지 않은 좌석, 현장 사진, WebGL이 없을 때, 게시가 없거나 멈췄을 때의 안내)과 운영 스튜디오(1280×720·1440×900에서 네 단계 열기, 모든 단계와 탭의 좌석·원본 도면 전환, 숫자 칸 조절과 저장, 무대 크기 범위 검사, 설치물 추가·삭제·고르기, 입력 기억, 동시 수정 충돌, 시연 게시와 게시 링크, 원본 도면 올리기·확대·크게 보기·바꾸기·지우기와 잘못된 형식)를 단계마다 PASS/FAIL로 알려 줍니다. 실행할 때마다 임시 폴더에 가상 예시를 새로 만들고 끝나면 지우므로 실제 `data/` 폴더는 건드리지 않습니다. Node 22 이상과 Chrome·Edge 또는 Playwright Chromium이 필요하고, 다른 브라우저를 쓰려면 `SIGHTCHECK_CHROME`에 실행 파일 경로를 적습니다. `npm run test:ui -- --only operator`처럼 일부만 돌리고, `-- --shots <폴더>`로 단계별 화면을 PNG로 저장하고, `-- --headed`로 브라우저 창을 띄워 볼 수 있습니다. `npm test`에는 들어 있지 않습니다.
+화면이 제대로 동작하는지는 `npm run build` 뒤 `npm run test:ui`로 확인합니다. 헤드리스 Chrome이 빌드된 앱을 직접 눌러 보며 관객 위젯(좌석 고르기, 두 좌석 비교와 비교 끝내기, 게시하지 않은 좌석, 현장 사진, WebGL이 없을 때, 게시가 없거나 멈췄을 때의 안내)과 운영 스튜디오(1280×720·1440×900에서 네 단계 열기, 모든 단계와 탭의 좌석·원본 도면 전환, 숫자 칸 조절과 저장, 크기·위치 칸에 9글자 값(-0.123456)이 잘리지 않음, 무대 크기 범위 검사, 설치물 추가·삭제·고르기, 입력 기억, 동시 수정 충돌, 시연 게시와 게시 링크, 게시 뒤 iframe 코드 칸(1440×900에서 코드 전체가 보임), 원본 도면 올리기·확대·크게 보기·바꾸기·지우기와 잘못된 형식)를 단계마다 PASS/FAIL로 알려 줍니다. 실행할 때마다 임시 폴더에 가상 예시를 새로 만들고 끝나면 지우므로 실제 `data/` 폴더는 건드리지 않습니다. Node 22 이상과 Chrome·Edge 또는 Playwright Chromium이 필요하고, 다른 브라우저를 쓰려면 `SIGHTCHECK_CHROME`에 실행 파일 경로를 적습니다. `npm run test:ui -- --only operator`처럼 일부만 돌리고, `-- --shots <폴더>`로 단계별 화면을 PNG로 저장하고, `-- --headed`로 브라우저 창을 띄워 볼 수 있습니다. `npm test`에는 들어 있지 않습니다.
 
 저장소에는 `pnpm-lock.yaml`이 있습니다. 잠긴 의존성으로 설치하려면 위 설치 명령 대신 `pnpm install --frozen-lockfile`을 사용하세요. npm 대안은 같은 의존성 트리를 보장하지 않으며, npm lockfile이 없으므로 `npm ci`는 사용할 수 없습니다. `public/ocr`의 worker·WASM·영문 모델은 `prepare:ocr` 또는 `build`가 설치된 패키지에서 복사합니다. 글꼴은 온라인에서 Google Fonts를 요청하며(`/index.html`은 Noto Sans KR, 운영자 화면과 관객 위젯은 Hahmlet과 IBM Plex Sans KR), 오프라인에서는 시스템 글꼴을 사용합니다.
 
@@ -211,7 +211,7 @@ experiments/seatmap-pdf/.venv/Scripts/python.exe -m unittest discover -s experim
 
 ## 검증과 한계
 
-로컬에서 `npm test`의 앱·VLM 테스트 64개, 좌석 배치도 실험 Python 테스트 172개, 앱 빌드, `npm run test:ui`의 화면 점검 47단계가 통과합니다. 테스트는 직접 만든 예시 입력으로 계산, API, 검수 도구, 화면 동작을 확인합니다. 사람이 화면을 보고 판단하는 검토는 이 숫자에 들어 있지 않습니다. 날짜별 기록은 [검증 기록](docs/technical/verification-log.md)에 있습니다.
+로컬에서 `npm test`의 앱·VLM 테스트 68개, 좌석 배치도 실험 Python 테스트 176개, 앱 빌드, `npm run test:ui`의 화면 점검 49단계가 통과합니다. 테스트는 직접 만든 예시 입력으로 계산, API, 검수 도구, 화면 동작을 확인합니다. 사람이 화면을 보고 판단하는 검토는 이 숫자에 들어 있지 않습니다. 날짜별 기록은 [검증 기록](docs/technical/verification-log.md)에 있습니다.
 
 - 측정하지 않음: 실제 공연장의 시야 정확도, 실제 모바일 기기의 성능.
 - 가림 비율은 가상 공간에서 계산한 값이며 실제 좌석 평점이나 무대가 보이는 면적의 비율이 아닙니다. 구조물은 속이 찬 상자로 단순화하므로 휘어진 난간이나 유리 난간은 그대로 표현하지 못합니다.
