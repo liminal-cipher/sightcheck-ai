@@ -458,6 +458,21 @@ async function operatorChecks(t, width, height) {
     if ((await page.call(() => document.querySelector('[data-tab="space:info"]')?.getAttribute('aria-selected'))) !== 'true') await page.click('[data-tab="space:info"]', { what: '공간 정보 탭' });
   });
 
+  // Measured with the box's own font, so the form keeps its saved values.
+  await t.step(`${name}.measure-fit`, '크기·위치 칸: 9글자 값(-0.123456)이 잘리지 않음 (01 공간·02 배치)', page, async () => {
+    const fit = () => {
+      const boxes = [...document.querySelectorAll('#editor .measures input')], context = document.createElement('canvas').getContext('2d');
+      if (boxes.length < 3) return `크기 칸이 ${boxes.length}개뿐`;
+      const cut = boxes.filter(box => { context.font = getComputedStyle(box).font; return context.measureText('-0.123456').width > box.clientWidth; });
+      return cut.length ? `잘리는 칸: ${cut.map(box => `${box.id} ${box.clientWidth}px`).join(', ')}` : true;
+    };
+    await page.waitFor('01 공간 무대 크기 칸에 9글자가 들어가야 해요', fit);
+    await page.click('[data-step="layout"]', { what: '02 배치 단계' });
+    await page.waitFor('02 배치 크기·위치 칸에 9글자가 들어가야 해요', fit);
+    await page.click('[data-step="space"]', { what: '01 공간 단계' });
+    await expectState(page, '01 공간으로 돌아오기', operatorSnapshot, { ...saved, forms: has('space-form') });
+  });
+
   // Behaviour checks that need no second screen size run at 1440 only.
   const wide = width === 1440;
   if (wide) await t.step(`${name}.form-memory`, '입력 기억: 공간 정보 → 좌석 높이 탭·02 배치 → 돌아와도 그대로', page, async () => {

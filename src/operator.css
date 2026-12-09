@@ -128,7 +128,9 @@ p, h1, h2 { margin: 0; }
 .legend i.marked { border: 2px solid var(--color-text); background: none; }
 
 /* Inspector */
-.inspector { flex: none; display: flex; flex-direction: column; width: 360px; min-height: 0; padding: 20px 24px 24px; border-left: 1px solid var(--color-border); }
+/* 380 px at every width: the three-box measure rows need about 74 px per
+   value for 9 characters such as -0.123456 (360 px left 69 px). */
+.inspector { flex: none; display: flex; flex-direction: column; width: 380px; min-height: 0; padding: 20px 24px 24px; border-left: 1px solid var(--color-border); }
 .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
 .panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; overflow: auto; margin: 0 -4px; padding: 0 4px 4px; }
 .panel-actions { flex: none; display: flex; align-items: center; gap: 16px; }
@@ -259,11 +261,9 @@ textarea.code { background: var(--color-surface); font: var(--type-body-small); 
 .file-info small { font: var(--type-body-small); color: var(--color-text-muted); }
 
 /* Narrower screens take width from the step rail and the 3D view, not the
-   inspector: its three-box measure rows need about 74 px per value for 9
-   characters such as -0.123456. */
+   inspector (see .inspector). */
 @media (max-width: 1366px) {
   .steps { width: 176px; }
-  .inspector { width: 380px; }
 }
 @media (max-width: 1180px) {
   .steps { width: 148px; }
