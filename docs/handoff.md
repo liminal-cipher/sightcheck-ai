@@ -50,7 +50,7 @@ npm start                          # 시야체크: http://127.0.0.1:4173/operato
 | --- | --- |
 | `src/` | 브라우저 코드. 운영 스튜디오, 관객 위젯, 예매 화면 예시, 초기 시제품, 3D 화면, 계산 |
 | `server/` | API(`api.mjs`)와 파일 저장소(`repository.mjs`) |
-| `scripts/` | 서버 실행(`serve.mjs`), 가상 예시 만들기(`create-demo.mjs`), 화면 점검(`ui-check.mjs`) |
+| `scripts/` | 서버 실행(`serve.mjs`), 가상 예시 만들기(`create-demo.mjs`), 화면 점검(`ui-check.mjs`). Python 보조 스크립트 `make-sample.py`는 OCR 예시 그림 `public/sample-seatmap.png`를 다시 그리며 Pillow와 Windows의 Consolas 글꼴이 필요합니다. `package-demo.py`는 빌드한 폴더를 실행용 ZIP으로 묶어 저장소의 상위 폴더에 씁니다 |
 | `tests/` | `npm test`의 테스트 |
 | `public/` | 그대로 내보내는 파일. 위젯을 붙이는 스크립트(`sightcheck-embed.js`), 예시 도면, 라이선스 |
 | `docs/` | 문서. 처음에는 `technical/`만 보면 됩니다 |
