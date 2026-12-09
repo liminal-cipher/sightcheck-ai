@@ -7,7 +7,7 @@
 Results, reasons and limits are in
 [the experiment report](experiment-report.md) (Korean).
 
-- PDF (theatre 1): seven plans, 3,760 seat texts connected to blocks; the user
+- PDF (theatre 1): seven plans, 3,760 seat texts connected to blocks; a person
   checked every block in color overlays.
 - JPEG (theatres 2 and 3): CV finds 506 and 244 gray seat cells (matching the
   legends). Claude Sonnet 5.5 read all 750 cells; the structure check found no
@@ -54,16 +54,16 @@ $seatmapPython = 'experiments/seatmap-pdf/.venv/Scripts/python.exe'
 Node.js and the repository's existing `tesseract.js` dependency are required.
 For a fresh checkout, create the isolated environment with
 `python -m venv experiments/seatmap-pdf/.venv`, install the requirements above,
-and run `pnpm install --frozen-lockfile` (the root has no npm lockfile), followed
-by `npm run prepare:ocr` to prepare the existing local
-OCR dependencies. Dependency setup may download packages; recognition itself
+install the Node dependencies as the README describes
+(`npm install --package-lock=false`, or `pnpm install --frozen-lockfile` where
+pnpm is available), then run `npm run prepare:ocr` to prepare the local OCR
+files. Dependency setup may download packages; recognition itself
 uses only local resources.
 The OCR worker, WASM core and English language file are read locally from
 `node_modules` and `public/ocr/eng.traineddata.gz`. OCR makes no paid API calls
 and does not download language data. Korean legend text is not recognized by
 this English-only experiment. `local-ocr.mjs` does not import the product OCR
-parser. Dependencies are isolated in the experiment's existing `.venv`; no
-product dependency files were changed.
+parser. Python dependencies stay in the experiment's own `.venv`.
 
 Private input files and cached audit results are intentionally absent from Git.
 Local inputs are grouped by venue: `input/<venue>/<hall>/<file>`, where `acc`
@@ -381,7 +381,7 @@ blind sheets below are labeled.
 | `make_ntok_items.py` | Draws the reader images (whole page with corner marks, crop with a red rectangle) and writes the item lists (`items-n1.json`, `items-n4.json`, the 150-cell sample, the N5 scaled copies; `--n10` the 36-px Haneul crops) and the blind sheets |
 | `score_ntok_readings.py` | `all`: number agreement between runs and with local OCR, the row-segment structure check, and which side the check flags where two readers differ; writes `output/ntok-api/scores.json`. `human`: right / wrong / abstained per reader against a blind result file |
 | `make_label_items.py` | Draws one item per Dalorum seat label (page and crop rendered from the vector PDF) into `output/ntok-api/dalorum/label-items.json` |
-| `score_label_readings.py` | Turns each Dalorum reading into one label string and measures glyph-class consistency, agreement with an unverified names file, the fields the label was carried in, and with `--compare-with` agreement with another run. Writes model-suggested names to `glyph-names.model-suggested.csv`, never to the owner's `glyph-names.csv` |
+| `score_label_readings.py` | Turns each Dalorum reading into one label string and measures glyph-class consistency, agreement with an unverified names file, the fields the label was carried in, and with `--compare-with` agreement with another run. Writes model-suggested names to `glyph-names.model-suggested.csv`, never to the hand-filled `glyph-names.csv` |
 
 ```powershell
 & $seatmapPython experiments/seatmap-pdf/ntok_raster.py haeorum --ocr
@@ -693,25 +693,15 @@ inventory of a defined region; this tool does not estimate it from printed total
 
 ## Scope and validation
 
-The original recorded run passed 24 synthetic/contract/evaluation tests.
-On 2026-10-26, all 33 local tests passed, including the nine additional
-review-context tests. On 2026-11-20, all 69 Python tests passed; on
-2026-12-08, all 104, and all 129 after adding the vector-plan scripts. On
-2026-12-09, all 176 passed after adding the NTOK API scripts (`ntok_raster.py`,
-`make_ntok_items.py`, `score_ntok_readings.py`, `make_label_items.py`,
-`score_label_readings.py`); their tests use synthetic fixtures only. Actual
-seven-plan comparison checks
-that all previous IDs and text centers survive. Image overlays were inspected
+The 176 Python tests (2026-12-09) use synthetic fixtures only; none needs the
+private plans. With the private inputs, the seven-plan PDF comparison checks
+that all earlier IDs and text centers survive. Image overlays were inspected
 for unresolved glyphs, BOX/floor separation and blue-region handling; this is
-qualitative diagnosis, not completed ground-truth annotation.
-The local review page also passed a headless browser smoke test covering sample
-loading, applicable fields, navigation persistence, JSON export/import and crop
-loading. Synthetic smoke-test edits were isolated from the pending review data.
+qualitative diagnosis, not completed ground-truth annotation. The local review
+page passed a headless browser smoke test covering sample loading, applicable
+fields, navigation persistence, JSON export/import and crop loading.
 
-The experiment code and sanitized reports are integrated into `main` under
-`experiments/seatmap-pdf`, preserving the original experiment commits. Run the
-commands above from the main repository folder; a separate worktree is not
-required. Source PDF/JPEG files and prior outputs remain local and ignored.
-See [the experiment report](experiment-report.md) for the original baseline
-and follow-up results.
-No pixel-to-meter conversion or physical venue scale is inferred.
+Run the commands above from the repository root. Source PDF/JPEG files and
+outputs stay local and ignored. No pixel-to-meter conversion or physical venue
+scale is inferred. See [the experiment report](experiment-report.md) for the
+results.
