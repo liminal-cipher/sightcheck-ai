@@ -45,7 +45,24 @@ const panel = (title, message, action = '') => `<div class="view-panel"><h2>${es
 const footnote = text => `<p class="footnote">${esc(text)}</p>`;
 const MODEL_NOTE = '도면 치수로 계산한 예상 시야예요. 앞사람과 연출 변경은 반영되지 않아요.';
 
+// Each render replaces the buttons, which drops keyboard focus to <body>.
+// A focused action button hands focus to the same button again or, when it
+// is gone, to the one that takes its place.
+const FOCUS_NEXT = {compare: 'end-compare', 'end-compare': 'compare', photo: 'back-to-3d', 'back-to-3d': 'photo'};
+function focusAction(...actions) {
+  for (const action of actions) {
+    const button = app.querySelector(`[data-action="${action}"]`);
+    if (button) return button.focus({preventScroll: true});
+  }
+}
+
 function render() {
+  const focused = app.contains(document.activeElement) ? document.activeElement.dataset.action : undefined;
+  draw();
+  if (focused && !app.contains(document.activeElement)) focusAction(focused, FOCUS_NEXT[focused]);
+}
+
+function draw() {
   if (stopped) return;
   const missingPanel = missingSeat && !comparing;
   const sceneVisible = selected !== null && !missingPanel && !showPhoto && viewer && !viewer.unavailable;
@@ -145,6 +162,14 @@ app.addEventListener('click', event => {
   render();
 });
 
+// Escape closes the field photo, as it would a dialog.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !showPhoto || stopped) return;
+  showPhoto = false;
+  render();
+  if (!app.contains(document.activeElement)) focusAction('photo');
+});
+
 function choose(index) {
   if (stopped || !seats[index]) return;
   showPhoto = false; missingSeat = false; hostSeat = index;
@@ -158,6 +183,7 @@ function choose(index) {
 }
 
 function stop(message) {
+  const hadFocus = app.contains(document.activeElement);
   stopped = true;
   // The booking map drops its A/B marks before it hears the widget is off.
   if (comparing) {comparing = false; comparison = null; announceCompare();}
@@ -167,6 +193,7 @@ function stop(message) {
   $('labels').replaceChildren();
   $('view-content').innerHTML = panel('지금은 시야를 볼 수 없어요', message, '<button type="button" class="button-outline" data-action="retry">다시 확인</button>');
   $('details').innerHTML = '';
+  if (hadFocus && !app.contains(document.activeElement)) focusAction('retry');
   announce('unavailable');
   reportHeight();
 }
@@ -188,7 +215,11 @@ async function load() {
     targetId = model.activeTargetId;
     viewer = new VenueViewer($('scene'), () => {});
     if (viewer.unavailable) $('scene').replaceChildren();
-    else {viewer.onRender = placeLabels; viewer.rebuild(model, LAYOUT);}
+    else {
+      viewer.onRender = placeLabels; viewer.rebuild(model, LAYOUT);
+      viewer.canvas.addEventListener('focus', () => $('view').classList.toggle('scene-focused', viewer.canvas.matches(':focus-visible')));
+      viewer.canvas.addEventListener('blur', () => $('view').classList.remove('scene-focused'));
+    }
     const preset = new URLSearchParams(location.search).get('seat');
     const index = preset ? seats.findIndex(s => s.label === preset) : -1;
     if (index >= 0) selected = index;
