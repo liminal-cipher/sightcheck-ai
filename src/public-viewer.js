@@ -157,12 +157,17 @@ function placeLabels() {
       const x = points.reduce((sum, p) => sum + p.x, 0) / points.length;
       const y = points.reduce((sum, p) => sum + p.y, 0) / points.length;
       if (y < 12 || y > height - 12) continue;
+      // A long name wraps within its own half and is kept inside it; short
+      // names keep the design's 48 px margin from the edges.
+      const {left, width} = points[0];
       const label = document.createElement('span');
       label.className = 'obstacle-label';
       label.textContent = name;
-      label.style.left = `${Math.min(Math.max(x, points[0].left + 48), points[0].left + points[0].width - 48)}px`;
+      label.style.maxWidth = `${width - 16}px`;
       label.style.top = `${y}px`;
       layer.append(label);
+      const margin = Math.max(48, label.offsetWidth / 2 + 8);
+      label.style.left = `${Math.min(Math.max(x, left + margin), left + width - margin)}px`;
     }
   }
 }

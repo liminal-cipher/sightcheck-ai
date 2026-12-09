@@ -34,7 +34,7 @@ button:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px
 .divider ~ .tag-b { left: calc(50% + 11px); }
 .divider { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; transform: translateX(-1px); background: var(--color-border); pointer-events: none; }
 .drag-hint { position: absolute; right: 31px; bottom: 12px; color: rgb(255 255 255 / 70%); font: var(--type-label); letter-spacing: var(--tracking-label); pointer-events: none; }
-.obstacle-label { position: absolute; transform: translate(-50%, -50%); color: rgb(255 255 255 / 75%); font: var(--type-label); letter-spacing: var(--tracking-label); white-space: nowrap; }
+.obstacle-label { position: absolute; width: max-content; transform: translate(-50%, -50%); color: rgb(255 255 255 / 75%); font: var(--type-label); letter-spacing: var(--tracking-label); text-align: center; }
 .view-panel { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 0 40px; background: var(--color-surface); text-align: center; }
 .view-panel h2 { font: var(--type-h2); letter-spacing: var(--tracking-h2); }
 .view-panel p { color: var(--color-text-muted); white-space: pre-line; text-wrap: pretty; }
