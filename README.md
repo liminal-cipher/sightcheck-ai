@@ -136,7 +136,15 @@ Claude Sonnet 5.5를 Anthropic API로 호출했습니다. 정답 70개로 모델
 
 ## 실행 방법
 
-Node.js 20.19+ 또는 22.12+를 설치한 후:
+### 준비
+
+- **Node.js 22.12 이상**(24.20에서 확인). 앱은 20.19 이상에서도 돌지만 화면 점검(`npm run test:ui`)은 Node 22 이상이 필요합니다.
+- **Git**, 그리고 Chrome이나 Edge. 화면 점검은 Chrome·Edge 또는 Playwright Chromium을 찾아 씁니다.
+- 좌석 배치도 실험의 테스트를 돌릴 때만 **Python**이 필요합니다(3.13에서 확인).
+
+### 처음 실행
+
+PowerShell이나 터미널에서 차례로 실행합니다.
 
 ```sh
 git clone https://github.com/liminal-cipher/sightcheck-ai.git
@@ -147,32 +155,71 @@ npm run demo
 npm start
 ```
 
-브라우저에서 **http://127.0.0.1:4173/operator.html**를 엽니다. `npm run demo`는 빌드한 뒤에 실행하며, 서버 저장소에 "가상 도입 시연 공간" 공연장과 가상 공연 세 개(뮤지컬·영화관·경기장)를 만듭니다. 그중 뮤지컬 하나만 사진 대조 없는 시연 방식으로 게시합니다. 같은 이름의 공연장이 이미 있으면 아무것도 바꾸지 않습니다. 관객 위젯과 가상 예매 화면은 운영자 화면의 게시 단계에 나오는 링크로 엽니다. 좌석 비교·도면 변환 화면은 `/index.html`에서 확인할 수 있습니다. 이 주소는 서버를 실행한 PC에서만 접근할 수 있으며 배포된 웹사이트 주소가 아닙니다. 저장소가 비공개이면 clone에도 GitHub 인증이 필요합니다.
+| 명령 | 하는 일과 화면에 나오는 것 |
+| --- | --- |
+| `npm install --package-lock=false` | 의존성을 `node_modules/`에 설치합니다. npm 11에서는 `tesseract.js` 설치 스크립트 경고와 "1 high severity vulnerability" 알림이 나올 수 있습니다. 설치는 끝난 것이며, 이 알림은 개발 서버(`npm run dev`)에 쓰는 Vite에 관한 것입니다. |
+| `npm run build` | OCR 파일(`public/ocr/`)과 앱·서버 번들(`dist/`)을 만듭니다. "Some chunks are larger than 500 kB" 경고는 실패가 아닙니다. |
+| `npm run demo` | 서버 저장소(`data/`)에 "가상 도입 시연 공간" 공연장과 가상 공연 세 개(뮤지컬·영화관·경기장)를 만들고, 뮤지컬 하나만 사진 대조 없는 시연 방식으로 게시합니다. 같은 이름의 공연장이 이미 있으면 "이미 있습니다"라고 알리고 아무것도 바꾸지 않습니다. 빌드한 뒤에 실행합니다. |
+| `npm start` | 서버를 켭니다. `시야체크: http://127.0.0.1:4173/operator.html`이 나오면 그 주소를 브라우저로 엽니다. 끌 때는 이 창에서 Ctrl+C를 누릅니다. |
 
-Windows에서는 `npm run build` 후 이 폴더의 `start.ps1`을 PowerShell로 실행하면 빌드된 앱을 로컬에서 엽니다. Node.js가 필요합니다. PATH에 Node가 없으면 Codex 런타임에 포함된 Node를 찾습니다. 기본 포트가 다른 프로그램에 사용 중이면 4173~4183 중 빈 포트를 선택합니다. 실행 파일과 서버는 이 PC 안에서만 동작합니다.
+**설치 명령에 대해.** 저장소의 잠금 파일은 `pnpm-lock.yaml`입니다. pnpm을 쓸 수 있으면 `npm install` 대신 `pnpm install --frozen-lockfile`로 잠긴 버전 그대로 설치하세요. npm은 이 파일을 읽지 않으므로, `package.json`에 고정한 패키지는 같아도 그 아래 패키지의 버전이 조금 다를 수 있습니다. `--package-lock=false`는 npm이 `package-lock.json`을 새로 만들지 않게 합니다. npm 잠금 파일이 없으므로 `npm ci`는 쓸 수 없습니다. 어느 쪽으로 설치했든 나머지 명령은 `npm run …` 그대로 씁니다.
+
+**Windows에서 `git status`를 보면.** `npm run build`는 `public/licenses/`의 라이선스 파일을 다시 씁니다. Git의 `core.autocrlf`가 켜진 Windows에서는 줄 끝 문자만 달라진 파일 다섯 개가 바뀐 것으로 나옵니다. 내용은 같으므로 `git restore -- public/licenses`로 되돌리세요.
+
+### 열어 볼 주소
+
+서버를 켠 PC에서만 열리는 주소이며 배포된 웹사이트가 아닙니다. HTML 파일을 직접 열면 모듈·OCR worker가 동작하지 않으므로 항상 서버 주소로 엽니다.
+
+| 주소 (`http://127.0.0.1:4173` 뒤) | 화면 |
+| --- | --- |
+| `/operator.html` | 운영 스튜디오. 01 공간 → 02 배치 → 03 대조 → 04 게시 |
+| `/integration.html?publication=…` | 위젯을 넣은 가상 예매 화면. 04 게시 단계의 **예매 화면 예시 열어 보기**로 엽니다 |
+| `/viewer.html?publication=…` | 관객 위젯만. 04 게시 단계의 **관객 화면 열어 보기**로 엽니다 |
+| `/index.html` | 초기 시제품. 좌석 비교, 공연 배치 전환, 도면 변환과 OCR |
+
+화면을 따라가는 순서는 [시연 순서](docs/technical/demo-walkthrough.md)에 있습니다.
+
+### Windows에서 한 번에 열기
+
+`npm run build`까지 마친 뒤 이 폴더에서 실행하면 서버를 창 없이 켜고 운영 스튜디오를 기본 브라우저로 엽니다.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-다른 환경에서 이미 빌드된 파일 실행: `node scripts/serve.mjs`. HTML을 파일로 직접 열면 모듈·OCR worker가 동작하지 않으므로 HTTP 서버를 사용하세요.
+4173 포트를 다른 프로그램이 쓰면 4174~4183 중 빈 포트를 고릅니다. 이미 켜진 시야체크 서버가 있으면 그 서버를 엽니다. 서버는 PowerShell 창을 닫아도 계속 돌므로, 끌 때는 화면에 나온 `Stop-Process -Id <번호>`를 실행합니다.
 
-코드가 읽는 환경 변수는 다음과 같습니다. PowerShell에서는 `$env:SIGHTCHECK_PORT='4180'`처럼 설정한 뒤 실행합니다.
+### 환경 변수
+
+코드가 읽는 환경 변수는 다음과 같습니다. 셸에서 설정한 뒤 서버를 켭니다(PowerShell: `$env:SIGHTCHECK_PORT='4180'`, 지우기: `Remove-Item Env:SIGHTCHECK_PORT`). `.env` 파일은 앱이 읽지 않습니다.
 
 | 변수 | 읽는 곳 | 뜻 |
 | --- | --- | --- |
 | `SIGHTCHECK_PORT` | `npm start`, `start.ps1` | 서버 포트. 기본 4173 |
 | `SIGHTCHECK_HOST` | `npm start` | 서버가 받을 주소. 기본 `127.0.0.1`. `127.0.0.1`·`localhost`·`::1`이 아니면 24자 이상의 `SIGHTCHECK_ADMIN_TOKEN` 없이는 시작하지 않습니다 |
-| `SIGHTCHECK_ADMIN_TOKEN` | API(`npm start`, `npm run dev`) | 설정하면 토큰 모드가 되고, 운영자는 이 값으로 로그인합니다. 24자 이상 |
-| `SIGHTCHECK_DATA_DIR` | API, `npm run demo` | 서버 저장소 폴더. 기본 `data/` |
+| `SIGHTCHECK_ADMIN_TOKEN` | API(`npm start`, `npm run dev`) | 설정하면 토큰 모드가 되고, 운영자는 이 값으로 로그인합니다. 24자보다 짧으면 서버가 시작하지 않습니다 |
+| `SIGHTCHECK_DATA_DIR` | API, `npm run demo` | 서버 저장소 폴더. 기본 `data/`. 연습할 때 임시 폴더를 적으면 저장소의 `data/`를 건드리지 않습니다 |
 | `SIGHTCHECK_CHROME` | `npm run test:ui` | 화면 점검에 쓸 브라우저 실행 파일 |
 
 `npm run dev`는 `package.json`에 적힌 `127.0.0.1:4173`으로 열리므로 `SIGHTCHECK_PORT`와 `SIGHTCHECK_HOST`를 읽지 않습니다.
 
-코드를 수정할 때:
+### 로컬 모드와 토큰 모드
+
+기본 실행은 로컬 모드입니다. 서버를 켠 PC에서 연 요청만 운영자로 보며, 로그인 없이 운영 스튜디오가 열립니다. 프록시를 거쳐 들어온 요청은 같은 PC에서 왔더라도 로컬로 보지 않습니다.
+
+토큰 모드는 이렇게 시험합니다.
+
+```powershell
+$env:SIGHTCHECK_ADMIN_TOKEN = [guid]::NewGuid().ToString('N')
+$env:SIGHTCHECK_ADMIN_TOKEN
+npm start
+```
+
+두 번째 줄이 보여 주는 32자 값을 운영 스튜디오의 "운영자 로그인" 화면에 넣으면 들어갑니다. 로그인 세션 쿠키에는 항상 `Secure`가 붙습니다. Chrome은 `127.0.0.1`에서는 이 쿠키를 받으므로 이 PC에서 시험할 수 있지만, 다른 PC에서 접속하는 운영에는 HTTPS 프록시와 별도 운영 검토가 필요합니다. 토큰 값은 커밋하지 말고 실행 환경으로만 넘기세요. 저장소는 서버 파일 기반이며 다중 고객 상용 운영 환경은 아닙니다.
+
+### 코드를 수정할 때
 
 ```sh
-npm install --package-lock=false
 npm run prepare:ocr
 npm run dev
 npm test
@@ -180,26 +227,29 @@ npm run build
 npm run test:ui
 ```
 
-화면이 제대로 동작하는지는 `npm run build` 뒤 `npm run test:ui`로 확인합니다. 헤드리스 Chrome이 빌드된 앱을 직접 눌러 보며 관객 위젯(좌석 고르기, 두 좌석 비교와 비교 끝내기, 게시하지 않은 좌석, 현장 사진, WebGL이 없을 때, 게시가 없거나 멈췄을 때의 안내)과 운영 스튜디오(1280×720·1440×900에서 네 단계 열기, 모든 단계와 탭의 좌석·원본 도면 전환, 숫자 칸 조절과 저장, 크기·위치 칸에 9글자 값(-0.123456)이 잘리지 않음, 무대 크기 범위 검사, 설치물 추가·삭제·고르기, 입력 기억, 동시 수정 충돌, 시연 게시와 게시 링크, 게시 뒤 iframe 코드 칸(1440×900에서 코드 전체가 보임), 원본 도면 올리기·확대·크게 보기·바꾸기·지우기와 잘못된 형식)를 단계마다 PASS/FAIL로 알려 줍니다. 실행할 때마다 임시 폴더에 가상 예시를 새로 만들고 끝나면 지우므로 실제 `data/` 폴더는 건드리지 않습니다. Node 22 이상과 Chrome·Edge 또는 Playwright Chromium이 필요하고, 다른 브라우저를 쓰려면 `SIGHTCHECK_CHROME`에 실행 파일 경로를 적습니다. `npm run test:ui -- --only operator`처럼 일부만 돌리고, `-- --shots <폴더>`로 단계별 화면을 PNG로 저장하고, `-- --headed`로 브라우저 창을 띄워 볼 수 있습니다. `npm test`에는 들어 있지 않습니다.
+`npm run dev`는 코드를 고치면 바로 반영되는 개발 서버이며 `npm start`와 같은 4173 포트를 쓰므로 하나만 켭니다. `prepare:ocr`은 빌드 없이 개발 서버만 쓸 때 OCR 파일을 준비합니다(`build`도 같은 일을 합니다).
 
-저장소에는 `pnpm-lock.yaml`이 있습니다. 잠긴 의존성으로 설치하려면 위 설치 명령 대신 `pnpm install --frozen-lockfile`을 사용하세요. npm 대안은 같은 의존성 트리를 보장하지 않으며, npm lockfile이 없으므로 `npm ci`는 사용할 수 없습니다. `public/ocr`의 worker·WASM·영문 모델은 `prepare:ocr` 또는 `build`가 설치된 패키지에서 복사합니다. 글꼴은 온라인에서 Google Fonts를 요청하며(`/index.html`은 Noto Sans KR, 운영자 화면과 관객 위젯은 Hahmlet과 IBM Plex Sans KR), 오프라인에서는 시스템 글꼴을 사용합니다.
+화면이 제대로 동작하는지는 `npm run build` 뒤 `npm run test:ui`로 확인합니다. 헤드리스 Chrome이 빌드된 앱을 직접 눌러 보며 관객 위젯(좌석 고르기, 두 좌석 비교와 비교 끝내기, 게시하지 않은 좌석, 현장 사진, WebGL이 없을 때, 게시가 없거나 멈췄을 때의 안내)과 운영 스튜디오(1280×720·1440×900에서 네 단계 열기, 모든 단계와 탭의 좌석·원본 도면 전환, 숫자 칸 조절과 저장, 크기·위치 칸에 9글자 값(-0.123456)이 잘리지 않음, 무대 크기 범위 검사, 설치물 추가·삭제·고르기, 입력 기억, 동시 수정 충돌, 시연 게시와 게시 링크, 게시 뒤 iframe 코드 칸(1440×900에서 코드 전체가 보임), 원본 도면 올리기·확대·크게 보기·바꾸기·지우기와 잘못된 형식)를 단계마다 PASS/FAIL로 알려 줍니다. 마지막 줄 `결과: 통과 … · 실패 0 · 건너뜀 0`에서 실패가 0이면 됩니다. 실행할 때마다 임시 폴더에 가상 예시를 새로 만들고 끝나면 지우므로 실제 `data/` 폴더는 건드리지 않습니다. 다른 브라우저를 쓰려면 `SIGHTCHECK_CHROME`에 실행 파일 경로를 적습니다. `npm run test:ui -- --only operator`처럼 일부만 돌리고, `-- --shots <폴더>`로 단계별 화면을 PNG로 저장하고(저장소 밖 폴더를 권장), `-- --headed`로 브라우저 창을 띄워 볼 수 있습니다. `npm test`에는 들어 있지 않습니다.
 
-기본 실행은 서버를 켠 PC 안에서만 접근할 수 있습니다(로컬 모드). 프록시를 거쳐 들어온 요청은 같은 PC에서 왔더라도 로컬로 보지 않습니다. 외부 서버에서 실행하려면 24자 이상의 `SIGHTCHECK_ADMIN_TOKEN`, HTTPS 프록시와 별도 운영 검토가 필요합니다. 로그인 세션 쿠키에는 항상 `Secure`가 붙으므로 토큰 모드는 HTTPS를 전제로 합니다. 운영자 UI에는 원본 토큰을 커밋하지 않고 실행 환경으로 제공하세요. 저장소는 서버 파일 기반이며 다중 고객 상용 운영 환경은 아닙니다.
+`public/ocr`의 worker·WASM·영문 모델은 `prepare:ocr` 또는 `build`가 설치된 패키지에서 복사합니다. 글꼴은 온라인에서 Google Fonts를 요청하며(`/index.html`은 Noto Sans KR, 운영자 화면과 관객 위젯은 Hahmlet과 IBM Plex Sans KR), 오프라인에서는 시스템 글꼴을 사용합니다.
 
 ### 실험 실행
 
 ```sh
-npm test
 npm run test:vlm
 ```
 
-`test:vlm`은 저장된 VLM JSON과 가상 실측 입력을 기존 API에 전달해 20석·20개 카메라·가림 계산을 확인하고 `experiments/vlm-spike/`의 결과 JSON을 갱신합니다. 유료 모델을 호출하거나 새 VLM 추론을 수행하지 않습니다.
+`test:vlm`은 저장된 VLM JSON과 가상 실측 입력을 기존 API에 전달해 20석·20개 카메라·가림 계산을 확인하고 `experiments/vlm-spike/`의 결과 JSON을 다시 씁니다. 실행 시각 같은 값이 바뀌어 `git status`에 나오므로, 결과를 바꿀 생각이 없으면 `git restore -- experiments/vlm-spike`로 되돌립니다. 유료 모델을 호출하거나 새 VLM 추론을 수행하지 않습니다.
 
-좌석 배치도 실험은 별도의 Python 환경과 저장소에 없는 원본 도면이 필요합니다. 설치와 명령은 [실험 가이드](experiments/seatmap-pdf/experiment-guide.md)를 따르세요. 모델 판독 명령은 Anthropic API 키가 필요하고 비용이 듭니다. 테스트 명령:
+좌석 배치도 실험의 테스트는 저장소 안의 코드만으로 돌아갑니다. `npm install` 뒤 저장소 폴더에서 실행합니다(가상 환경 `.venv`는 Git에 들어가지 않습니다).
 
 ```powershell
+python -m venv experiments/seatmap-pdf/.venv
+experiments/seatmap-pdf/.venv/Scripts/python.exe -m pip install -r experiments/seatmap-pdf/cv-requirements.txt
 experiments/seatmap-pdf/.venv/Scripts/python.exe -m unittest discover -s experiments/seatmap-pdf -p "test_*.py"
 ```
+
+실험 자체를 돌리려면 저장소에 없는 원본 도면이 필요합니다. 명령은 [실험 가이드](experiments/seatmap-pdf/experiment-guide.md)를 따르세요. 모델 판독 명령은 Anthropic API 키가 필요하고 비용이 듭니다. 키는 Git에 들어가지 않는 `.env`에 두고, 쓰기 전에 셸로 불러옵니다(방법은 `.env.example`에 있습니다).
 
 ## AI와 데이터 처리
 
