@@ -22,7 +22,7 @@
 | `npm run dev -- --port <포트>` | `/experiments/vlm-spike/viewer.html` 200 | VLM 연결 실험 화면 |
 | `npm run test:vlm` | 통과. 결과는 Git이 무시하는 `experiments/vlm-spike/output/`에 쓰고 `git status --short`는 비어 있음 | 저장된 VLM JSON → 변환 API → 20석·20개 카메라·가림 계산 |
 
-- 시연 순서의 표본 비율은 `src/model.js`의 기본 모델로 다시 계산해 같았습니다. C3 69%(하단 20%), D3 100%, A2는 뮤지컬 100%·라이브 84%입니다.
+- 시연 순서의 표본 비율은 `src/model.js`의 기본 모델로 다시 계산해 같았습니다. C3 69%(하단 20%), D3 100%, A2는 뮤지컬 100%·라이브 84%, 난간을 0.4m로 낮춘 C3는 100%입니다. `node scripts/check-ocr.mjs`는 예시 PNG(`public/sample-seatmap.png`)에서 A1~D5 20개를 찾았습니다.
 - 20석 예시(`public/engine-demo.json`)를 변환한 모델 JSON은 2,411바이트입니다.
 - 코드로만 확인한 것: v3 모델의 무대 크기 값(`stageWidth`·`stageDepth`·`stageHeight`·`targetHeight`)은 가림 계산에도 관객 위젯의 3D 화면(`rebuildVenue`)에도 쓰이지 않고 `geometryHash`에도 들어가지 않습니다. 그래서 바꿔도 게시가 멈추지 않습니다. `/index.html` 공간 전체 보기의 이름표 문장("선택 좌석은 빨간색", 비교 중 "A 좌석은 청록색, B 좌석은 빨간색")도 코드와 빌드 결과만 확인했습니다.
 - 자동 테스트가 없는 것: 원본 도면 그림을 읽는 동안 공연을 바꾸면 그림을 올리지 않는 동작. 수정할 때 Chromium에서 재현해 확인했습니다. 점검을 추가하는 방법은 [인수인계 안내](../handoff.md)의 다음 할 일에 있습니다.
@@ -82,7 +82,7 @@ npm이 알린 Vite 보안 권고(GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw, GHSA-
 
 ### 2026-09-30 초기 버전
 
-- `node scripts/check-ocr.mjs`가 예시 PNG(`public/sample-seatmap.png`)에서 좌석 문자 20개를 찾았습니다. 처음 글꼴로는 18개만 찾아 더 선명한 예시로 바꿨으며, 실제 도면의 인식률을 보장하지 않습니다.
+- 예시 PNG의 처음 글꼴로는 OCR이 20개 중 18개만 찾아 더 선명한 예시로 바꿨습니다. 실제 도면의 인식률을 보장하지 않습니다.
 - 자동 접근성 검사 axe 4.12.1: 390px 기본 화면 위반 0개. 캔버스 위 안내 문구의 배경 대비는 자동 검사로 정하지 못해 사람 검토가 필요합니다.
 - 시야 이미지 PNG 다운로드(`sightcheck-C3.png`)를 별도 Chrome 컨텍스트에서 확인했습니다.
 - 이때 찍은 화면: `screenshots/desktop.png`, `overview.png`, `mobile.png`, `export.png`(1440×1000, 390×844, 320×800 데스크톱 Chrome).
