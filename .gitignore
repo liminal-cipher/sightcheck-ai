@@ -10,10 +10,10 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
-innerWidth
 data/
 tmp/
 input-private/
 output/
 tools/proposal-visuals/
-i.complete
+# The root lockfile is pnpm-lock.yaml; plain npm install would add this one.
+/package-lock.json
