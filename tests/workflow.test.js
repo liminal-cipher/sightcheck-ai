@@ -312,6 +312,15 @@ test('the metrics route is rate limited per publication',async()=>{
     assert.equal((await repository.eventStats(event.id)).stats.view,3);
   }finally{await close();}
 });
+test('metrics for made-up publications never use up the limit of real ones',async()=>{
+  const {repository,event}=await fixture(),{base,close}=await listen(createApiHandler({repository}));
+  const saved=(await repository.updateEvent(event.id,{expectedRevision:1,sessionLabel:'가짜 주소 회차'})).event,{publication}=await repository.publish(event.id,demoInput(saved));
+  const send=slug=>fetch(`${base}/api/v1/publications/${slug}/metrics`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'view'})}).then(r=>r.status);
+  try {
+    for(let batch=0;batch<20;batch++) assert.deepEqual(await Promise.all(Array.from({length:50},(_,i)=>send(`${(batch*50+i).toString(16).padStart(8,'0')}-0000`))),Array(50).fill(404));
+    assert.equal(await send(publication.slug),200);
+  }finally{await close();}
+});
 test('stopped publications keep only a small stub; reviews per event are capped',async()=>{
   const {dir,repository,event}=await fixture(),file=path.join(dir,'state.json');
   let current=(await repository.updateEvent(event.id,{expectedRevision:1,sessionLabel:'보관 회차'})).event;

@@ -100,7 +100,14 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
       match=pathname.match(/^\/api\/v1\/publications\/([a-f0-9-]+)(?:\/(assets\/([a-f0-9-]+)|metrics))?$/);
       if(match) {
         if(!match[2]&&req.method==='GET')send(200,await repository.publication(match[1]));
-        else if(match[2]==='metrics'&&req.method==='POST') {if(!metricAllowed(match[1])) throw new ServiceError('사용 기록 요청이 너무 많습니다. 잠시 후 다시 시도하세요.',429,'RATE_LIMITED');send(200,await repository.metric(match[1],await body(req,SMALL_BODY)));}
+        else if(match[2]==='metrics'&&req.method==='POST') {
+          const input=await body(req,SMALL_BODY);
+          // Only a live publication gets a window: made-up slugs (404) and stopped ones (410) must
+          // not fill the table, which would refuse every real publication for a minute.
+          await repository.publication(match[1]);
+          if(!metricAllowed(match[1])) throw new ServiceError('사용 기록 요청이 너무 많습니다. 잠시 후 다시 시도하세요.',429,'RATE_LIMITED');
+          send(200,await repository.metric(match[1],input));
+        }
         else if(match[3]&&req.method==='GET') {const asset=await repository.asset(match[3],match[1]),data=await readAsset(asset);res.writeHead(200,{'Content-Type':asset.mime,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);}
         else throw new ServiceError('허용하지 않는 요청입니다.',405);return true;
       }
