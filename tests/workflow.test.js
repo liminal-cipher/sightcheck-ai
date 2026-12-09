@@ -236,6 +236,17 @@ test('a lock left by a crashed process expires',async()=>{
   await repository.createProject({name:'잠금 만료 후 저장'});
   assert.equal((await repository.listProjects()).projects.length,2);await assert.rejects(readFile(lock),{code:'ENOENT'});
 });
+test('writers that find the same stale lock still write one at a time',async()=>{
+  const {dir}=await fixture(),lock=path.join(dir,'state.lock'),old=new Date(Date.now()-60000);
+  for(let round=0;round<5;round++) {
+    await writeFile(lock,'99999\n');await utimes(lock,old,old);
+    // Each repository has its own queue, like a separate process.
+    const results=await Promise.allSettled(Array.from({length:4},(_,i)=>new Repository(dir).createProject({name:`만료 잠금 ${round}-${i}`})));
+    assert.deepEqual(results.map(r=>r.status),Array(4).fill('fulfilled'));
+  }
+  assert.equal((await new Repository(dir).listProjects()).projects.length,21);
+  assert.deepEqual((await readdir(dir)).sort(),['assets','state.json','state.json.bak']);
+});
 test('a failed commit leaves no temp file and no orphan photo',async t=>{
   const {dir,repository,event}=await fixture(),photo=await readFile(new URL('../public/engine-plan.png',import.meta.url));
   t.mock.method(fs.promises,'rename',async()=>{throw Object.assign(new Error('simulated disk failure'),{code:'EIO'});});syncBuiltinESMExports();

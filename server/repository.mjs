@@ -35,6 +35,22 @@ async function replace(from,to) {
     try {return await rename(from,to);} catch(error) {if(!['EPERM','EACCES','EBUSY'].includes(error.code) || attempt>=20) throw error;await sleep(10+attempt*10);}
   }
 }
+const lockAge = file => stat(file).then(s=>Date.now()-s.mtimeMs,()=>0);
+// Several waiters can find the same stale lock. Without a guard, one may remove it and take a new
+// lock while another, which checked the old one a moment earlier, removes that new lock too: both
+// then write and one write is lost. Under the guard the lock is checked again before it is removed.
+async function removeStaleLock(file) {
+  const guard=`${file}.break`;
+  try {await writeFile(guard,'',{flag:'wx'});} catch(error) {
+    // EPERM: Windows refuses to create a file another waiter is still deleting.
+    if(error.code==='EPERM') return;
+    if(error.code!=='EEXIST') throw error;
+    // Left behind only if a waiter crashed right here.
+    if(await lockAge(guard)>LOCK_STALE_MS) await rm(guard,{force:true});
+    return;
+  }
+  try {if(await lockAge(file)>LOCK_STALE_MS) await rm(file,{force:true});} finally {await rm(guard,{force:true});}
+}
 export function geometryHash(model) {
   const {seats,targets,activeTargetId,obstacles,venueType}=toVenueModel(model);
   return createHash('sha256').update(JSON.stringify({seats,targets,activeTargetId,obstacles,venueType})).digest('hex');
@@ -84,11 +100,15 @@ export class Repository {
   async lock() {
     const file=path.join(this.directory,'state.lock'),started=Date.now();
     await mkdir(this.directory,{recursive:true});
-    for(let wait=5;;wait=Math.min(wait*2,100)) {
-      try {await writeFile(file,`${process.pid}\n`,{flag:'wx'});return;} catch(error) {if(error.code!=='EEXIST') throw error;}
+    for(let wait=5,denied=0;;wait=Math.min(wait*2,100)) {
+      try {await writeFile(file,`${process.pid}\n`,{flag:'wx'});return;} catch(error) {
+        // Windows refuses to create a file that is still being deleted (a lock just removed); that
+        // passes in moments, while a folder without write access keeps refusing.
+        if(error.code==='EPERM' && ++denied<=20) {await sleep(wait);continue;}
+        if(error.code!=='EEXIST') throw error;
+      }
       // A lock older than any real write was left by a crashed process.
-      const age=await stat(file).then(s=>Date.now()-s.mtimeMs,()=>0);
-      if(age>LOCK_STALE_MS) {await rm(file,{force:true});continue;}
+      if(await lockAge(file)>LOCK_STALE_MS) {await removeStaleLock(file);continue;}
       if(Date.now()-started>LOCK_WAIT_MS) fail('다른 작업이 저장소를 쓰고 있습니다. 잠시 후 다시 시도하세요.',503,'STORE_BUSY');
       await sleep(wait);
     }
