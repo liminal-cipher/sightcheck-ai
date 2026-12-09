@@ -11,11 +11,11 @@
 
 **성공: 합성 fixture 기반으로 저장된 VLM JSON → 실측 fixture 결합 → 기존 HTTP 변환 API → 3D 모델·좌석 camera → C3 sightline 계산 및 기존 UI의 실제 WebGL 1인칭 렌더링까지 확인했다.**
 
-VLM 호출은 사용자가 ChatGPT에서 별도로 수행한 단계다. 이번 실행에서는 저장된 결과를 읽었으며, 이미지 인식이나 VLM API 호출을 재실행하지 않았다. 두 PNG를 직접 열어 구조를 확인했고, PNG 헤더에서 이미지 크기를 읽었다. 실험 자료의 실제 위치는 요청문과 달리 `scripts/experiments/vlm-spike/`였다. 원본 파일은 이동하거나 수정하지 않았다.
+VLM 호출은 ChatGPT에서 별도로 수행한 단계다. 이번 실행에서는 저장된 결과를 읽었으며, 이미지 인식이나 VLM API 호출을 재실행하지 않았다. 두 PNG를 직접 열어 구조를 확인했고, PNG 헤더에서 이미지 크기를 읽었다.
 
 실제 실행 경로:
 
-2026-10-23 폴더 정리로 입력 자료를 `experiments/vlm-spike/fixtures/`로 옮겼다. 아래 실행 경로는 현재 위치이며, 과거 실행 기록과 결과 JSON의 원본 경로는 그대로 보존한다. 입력 파일 내용은 변경하지 않았다.
+실행 당시 입력 자료는 `scripts/experiments/vlm-spike/`에 있었고, 2026-10-23에 내용 변경 없이 `experiments/vlm-spike/fixtures/`로 옮겼다. 아래 실행 경로는 현재 위치이며, 결과 JSON에는 당시 경로가 그대로 남아 있다.
 
 ```text
 experiments/vlm-spike/fixtures/base-vlm-output.json
@@ -42,13 +42,13 @@ experiments/vlm-spike/fixtures/base-vlm-output.json
 | C3 camera | `position` `[0,3.5999999999999996,8.8]`, `target` `[0,1.88,-0.25]`, vertical FOV 60° |
 | C3 sightline | `visible` 69%, `lowerVisible` 20%, 난간에 가린 표본 100개; `distance` 문자열 `9.1`, `angle` 0° |
 | 모델 검수 상태 | `needs_site_review` 유지 |
-| 기존 Three.js UI의 실제 렌더링 | 사용자가 `viewer.html`에서 생성 모델을 적용하고 C3 1인칭 WebGL 장면·전면 난간 표시를 확인; 눈높이 1.20m, `visible` 69%, `lowerVisible` 20%, 무대 전면 거리 9.1m |
+| 기존 Three.js UI의 실제 렌더링 | 수동 브라우저 확인에서 `viewer.html`에 생성 모델을 적용하고 C3 1인칭 WebGL 장면·전면 난간 표시를 확인; 눈높이 1.20m, `visible` 69%, `lowerVisible` 20%, 무대 전면 거리 9.1m |
 
 가시 비율은 이 fixture의 무대 전면 표본에 대한 geometry 계산이며 실제 공연장 관람 품질의 정확도가 아니다. camera의 부동소수점 원시 값은 결과 JSON 그대로 기록했다. `floor`는 fixture에서 복사한 바닥 높이이고 엔진이 높이를 추론한 것이 아니다.
 
-`viewer.html`은 기존 `src/main.js` 전체를 불러오고 생성된 `model.json`을 기존 `#import-model` handler에 전달하는 최소 실험 페이지다. 자체 renderer나 camera/sightline 구현은 없다. Vite 컴파일 통과 후 사용자가 브라우저에서 모델 적용·C3 선택·WebGL 렌더링을 직접 검증했다. 생성 모델은 원래 제품 UI의 **모델 파일 관리 → JSON 불러오기**로도 넣을 수 있다.
+`viewer.html`은 기존 `src/main.js` 전체를 불러오고 생성된 `model.json`을 기존 `#import-model` handler에 전달하는 최소 실험 페이지다. 자체 renderer나 camera/sightline 구현은 없다. Vite 컴파일 통과 후 사람이 브라우저에서 모델 적용·C3 선택·WebGL 렌더링을 확인했다. 생성 모델은 원래 제품 UI의 **모델 파일 관리 → JSON 불러오기**로도 넣을 수 있다.
 
-브라우저 검증 근거는 사용자 실행 보고와 [C3 검증 스크린샷](./vlm-spike-c3-browser-verified.png)이다. 스크린샷을 직접 열어 C3 선택, 눈높이 1.20m, 69%/하단 20%, 거리 9.1m, 전면 난간이 표시된 3D 장면과 `3D 준비됨` 상태를 확인했다. 에이전트가 브라우저를 재실행한 것은 아니다. `run-results.json`의 `webglRenderVerified: false`는 앞선 Node harness 실행 범위를 기록한 값이므로 그대로 유지하며, 이후의 사용자 브라우저 검증은 이 보고서와 스크린샷으로 구분한다. 실제 공연장 정확도나 현장 검수 완료를 의미하지 않는다.
+브라우저 검증 근거는 수동 실행 기록과 [C3 검증 스크린샷](./vlm-spike-c3-browser-verified.png)이다. 스크린샷에는 C3 선택, 눈높이 1.20m, 69%/하단 20%, 거리 9.1m, 전면 난간이 표시된 3D 장면과 `3D 준비됨` 상태가 보인다. `run-results.json`의 `webglRenderVerified: false`는 앞선 Node harness 실행 범위를 기록한 값이므로 그대로 두며, 브라우저 검증은 이 보고서와 스크린샷으로 구분한다. 실제 공연장 정확도나 현장 검수 완료를 의미하지 않는다.
 
 ### 입력 출처를 검증한 방법
 
@@ -107,7 +107,7 @@ experiments/vlm-spike/fixtures/base-vlm-output.json
 
 ## 6. 안전하게 주장할 수 있는 것
 
-이 합성 도면의 저장된 멀티모달 출력에서 좌석·무대 pixel 초안을 가져와 사람이 제공한 measurement fixture와 결합하면, 기존 SightCheck 변환·좌석 camera·geometry 기반 sightline 경로까지 연결할 수 있었다. 사용자가 생성 모델을 기존 UI에 적용해 C3 WebGL 1인칭 장면까지 확인했다. 기존 제품 소스와 OCR을 변경하지 않았다. AI 역할은 입력 초안 구조화, 사람 역할은 실측값과 검수 보완, 기존 엔진 역할은 metric 모델과 camera·sightline 계산이다.
+이 합성 도면의 저장된 멀티모달 출력에서 좌석·무대 pixel 초안을 가져와 사람이 제공한 measurement fixture와 결합하면, 기존 SightCheck 변환·좌석 camera·geometry 기반 sightline 경로까지 연결할 수 있었다. 생성 모델을 기존 UI에 적용해 C3 WebGL 1인칭 장면까지 브라우저에서 확인했다. 기존 제품 소스와 OCR을 변경하지 않았다. AI 역할은 입력 초안 구조화, 사람 역할은 실측값과 검수 보완, 기존 엔진 역할은 metric 모델과 camera·sightline 계산이다.
 
 ## 7. 아직 주장하면 안 되는 것
 
@@ -120,15 +120,13 @@ experiments/vlm-spike/fixtures/base-vlm-output.json
 
 ## 8. 다음으로 제안했던 가장 작은 실험 1개 — 완료
 
-**생성 모델을 기존 UI에 적용하고 C3 1인칭 화면을 확인하는 실험을 사용자가 완료했다.** viewer 페이지에서 모델 적용 후 C3·눈높이 1.20m의 실제 WebGL 장면, 69%/하단 20%, 거리 9.1m와 전면 난간을 확인했고 위 스크린샷을 남겼다. 이로써 앞서 미검증이었던 renderer 단계의 합성 fixture 검증을 보완했다.
+**생성 모델을 기존 UI에 적용하고 C3 1인칭 화면을 확인하는 실험을 완료했다.** viewer 페이지에서 모델 적용 후 C3·눈높이 1.20m의 실제 WebGL 장면, 69%/하단 20%, 거리 9.1m와 전면 난간을 확인했고 위 스크린샷을 남겼다. 이로써 앞서 미검증이었던 renderer 단계의 합성 fixture 검증을 보완했다.
 
 ## 9. 변경 파일 목록
 
 ### 기존 파일
 
-추적 중인 기존 제품 파일 변경 없음. 기존 `src/`, `server/`, `tests/`, `package.json`과 OCR 코드는 수정하지 않았다. 빌드가 재작성한 `public/licenses/` 5개 파일은 원래 상태로 복원했다. 시작 시 이미 untracked였던 사용자 제공 `scripts/experiments/vlm-spike/`의 `base-vlm-output.json`, `railing-plan.png`, `railing-vlm-output.json`은 내용 변경 없이 실험 재현 입력으로 포함한다. push는 하지 않는다.
-
-로컬 작업 추적용 `CURRENT_TASK.md`를 생성하고 `.git/info/exclude`에 `/CURRENT_TASK.md`를 추가했다. 이는 제품 소스 변경이나 제출 산출물이 아니다. 설치/빌드 결과 `node_modules/`, `dist/`, `public/ocr/`는 기존 ignore 대상이다.
+기존 `src/`, `server/`, `tests/`, `package.json`과 OCR 코드는 수정하지 않았다. 제공받은 `base-vlm-output.json`, `railing-plan.png`, `railing-vlm-output.json`은 내용 변경 없이 실험 재현 입력으로 포함한다(지금은 `fixtures/`).
 
 ### 새 실험 파일 (`experiments/vlm-spike/`)
 
@@ -136,13 +134,13 @@ experiments/vlm-spike/fixtures/base-vlm-output.json
 | --- | --- |
 | adapter.mjs | base 샘플 전용 allowlist adapter |
 | adapter.test.mjs | 입력 출처·변경 영향·측정값 누락·railing 분리 테스트 4개 |
-| run-spike.mjs | 기존 HTTP API 및 viewer camera 메서드 실행, 결과 저장(2026-12-09부터 `output/`에 저장) |
+| run-spike.mjs | 기존 HTTP API 및 viewer camera 메서드 실행, 결과 저장(지금은 `output/`) |
 | convert-input.json | VLM pixel + human fixture를 합친 실제 API 입력 |
 | conversion-result.json | 기존 convert API 응답 전체 |
 | model.json | 기존 UI에서 import할 schema 2 모델 |
 | run-results.json | 실행 시각·입력 hash·20석/20 camera 검증·C3 결과·B 관찰 |
-| viewer.html | 기존 제품 UI와 import handler 재사용; 사용자 C3 브라우저 검증 완료 |
-| vlm-spike-c3-browser-verified.png | 사용자가 제공한 C3 브라우저 검증 증거 |
+| viewer.html | 기존 제품 UI와 import handler 재사용; C3 브라우저 검증 완료 |
+| vlm-spike-c3-browser-verified.png | C3 브라우저 검증 스크린샷 |
 | experiment-report.md | 본 보고서 |
 
 ## 검증 및 재현
@@ -156,9 +154,9 @@ experiments/vlm-spike/fixtures/base-vlm-output.json
 | `npm test` | 기존 테스트 10/10 통과 |
 | `npm run build` | OCR 자산 준비 + client/API 빌드 성공; minified chunk 500kB 초과 경고 |
 | viewer.html을 input으로 지정한 별도 Vite build | 컴파일 성공; 같은 chunk 크기 경고. 실제 화면 검증은 아님 |
-| 사용자 브라우저 검증 | 생성 모델 적용·C3 선택·WebGL 1인칭 장면 및 난간 확인; 1.20m, 69%/하단 20%, 거리 9.1m |
+| 수동 브라우저 검증 | 생성 모델 적용·C3 선택·WebGL 1인칭 장면 및 난간 확인; 1.20m, 69%/하단 20%, 거리 9.1m |
 
-처음에는 설치된 `three`가 없어 실행이 실패했다. `npm ci`도 저장소에 lockfile이 없어 실패했으며, `npm install --package-lock=false --no-audit --no-fund`로 기존 manifest 의존성을 설치한 후 위 검증을 통과했다. 새 의존성·manifest·lockfile 변경은 없다. 테스트는 Node v24.20.0에서 실행했다. 기존 OCR unit test와 OCR 자산 빌드는 통과했지만 OCR 브라우저 인식을 별도로 재실행한 것은 아니다.
+의존성은 `npm install --package-lock=false --no-audit --no-fund`로 설치했다(npm 잠금 파일이 없어 `npm ci`는 쓸 수 없다). 새 의존성·manifest·lockfile 변경은 없다. 테스트는 Node v24.20.0에서 실행했다. 기존 OCR unit test와 OCR 자산 빌드는 통과했지만 OCR 브라우저 인식을 별도로 재실행한 것은 아니다.
 
 저장소 루트에서 재현:
 
