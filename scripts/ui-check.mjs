@@ -23,6 +23,7 @@ const DEMO_EVENT = '뮤지컬 · 가상 배치';
 const GROUPS = [
   ['widget', '관객 위젯 (예매 화면 예시 /integration.html)'],
   ['no-webgl', 'WebGL이 없는 브라우저의 위젯'],
+  ['phone', '휴대폰 360×800 (터치, 배율 3)의 예매 화면 예시와 위젯'],
   ['operator-1280', '운영 스튜디오 1280×720'],
   ['operator-1440', '운영 스튜디오 1440×900'],
   // Last: it stops the demo publication.
@@ -153,6 +154,18 @@ async function livePublication(api) {
   return { event, slug: event.publication.slug, publication };
 }
 
+// Adds a photo (shared with the audience) for `label`, records it as matching,
+// and publishes again: only a new publication carries it.
+async function publishPhoto(api, label) {
+  let { event } = await livePublication(api);
+  const added = await api(`/events/${event.id}/evidence`, { method: 'POST', body: { expectedRevision: event.revision, seatLabel: label, photoDataUrl: `data:image/png;base64,${testPng().toString('base64')}`, capturedAt: '2026-11-20', eyeHeightM: 1.2, lens: 'UI 점검 합성 그림', note: 'UI 점검용으로 만든 그림이에요.', sharePhoto: true } });
+  event = (await api(`/events/${event.id}/reviews`, { method: 'POST', body: { expectedRevision: added.event.revision, evidenceId: added.evidence.id, status: 'matched', note: 'UI 점검' } })).event;
+  event = (await api(`/events/${event.id}/publish`, { method: 'POST', body: { expectedRevision: event.revision, mode: 'demo', seatLabels: event.model.seats.map(s => s.label), rightsConfirmed: true, reviewer: 'UI 점검', allowedOrigins: [] } })).event;
+  const { publication } = await api(`/publications/${event.publication.slug}`);
+  if (!publication.evidence.some(e => e.seatLabel === label && e.assetId)) throw new Error(`다시 게시한 공연에 ${label}의 관객 공개 사진이 없어요.`);
+  return { slug: event.publication.slug, publication };
+}
+
 // A small RGB gradient PNG made here, so the check needs no image file.
 // `pixel(x, y)` gives other pictures (the seat plan below).
 function testPng(width = 64, height = 40, pixel = (x, y) => [40 + x * 3, 60 + y * 3, 120]) {
@@ -186,12 +199,15 @@ function planPng(width, height, tint) {
 let widgetMath;
 async function expectedSeat(publication, label) {
   widgetMath ??= await Promise.all([import('../src/model.js'), import('../src/widget-copy.js')]);
-  const [{ validateModel, getSeats, analyzeSightline }, { seatTitle, describeView }] = widgetMath;
+  const [{ validateModel, getSeats, analyzeSightline }, { seatTitle, describeView, resultAnnouncement }] = widgetMath;
   const model = validateModel(publication.model), seat = getSeats(model).find(s => s.label === label);
   if (!seat) throw new Error(`게시된 좌석에 ${label}이 없어요.`);
   const result = analyzeSightline(model, seat, 'theatre', 1.2, model.activeTargetId);
-  return { label, title: seatTitle(seat), score: `${result.visible}%`, description: describeView(result) };
+  const view = { title: seatTitle(seat), visible: result.visible, description: describeView(result) };
+  return { label, title: view.title, score: `${result.visible}%`, description: view.description, view, announcement: resultAnnouncement([view]) };
 }
+// The status line a screen reader hears for two compared seats.
+const compareAnnouncement = (a, b) => widgetMath[1].resultAnnouncement([a.view, b.view]);
 
 // ---- page snapshots (run inside the browser; must be self-contained) ----------
 function widgetSnapshot(frameSelector) {
@@ -208,6 +224,10 @@ function widgetSnapshot(frameSelector) {
     compare: [...d.querySelectorAll('.compare-row')].map(r => `${r.querySelector('h2').textContent.trim()} = ${r.querySelector('.compare-value').textContent.trim()}`),
     actions: [...d.querySelectorAll('[data-action]')].map(b => b.dataset.action),
     photoLoaded: !!d.querySelector('img.photo')?.complete && d.querySelector('img.photo').naturalWidth > 0,
+    announcement: text('#announcement'),
+    sceneLabel: d.querySelector('#scene canvas')?.getAttribute('aria-label') ?? null,
+    // The focused widget control (data-action, or the tag name), or null.
+    focus: (() => { const a = d.activeElement; return a && a !== d.body ? a.dataset.action || a.tagName.toLowerCase() : null; })(),
   };
   if (frame) Object.assign(state, {
     frameHeight: frame.style.height,
@@ -287,6 +307,45 @@ function sceneColors(frameSelector, containerSelector) {
   return colors.size >= 4 ? { colors: colors.size } : `3D 화면 색이 ${colors.size}개뿐 (그려지지 않음)`;
 }
 
+// Phone layout of the booking page and the widget in it (or the widget page
+// alone): overflow, finger-sized and spaced controls, cut text, canvas pixels.
+function phoneLayout(frameSelector) {
+  const frame = frameSelector ? document.querySelector(frameSelector) : null;
+  const docs = frame ? [document, frame.contentDocument] : [document];
+  const shown = el => el.getClientRects().length > 0 && !el.closest('[hidden]');
+  const name = el => el.dataset.action || el.dataset.label || el.textContent.trim().slice(0, 12) || el.tagName.toLowerCase();
+  const small = [], crowded = [], cut = [];
+  for (const d of docs) {
+    const controls = [...d.querySelectorAll('button, a[href], input, select')].filter(el => shown(el) && !el.disabled);
+    const boxes = controls.map(el => el.getBoundingClientRect());
+    controls.forEach((el, i) => {
+      if (boxes[i].width < 44 - 0.5 || boxes[i].height < 44 - 0.5) small.push(`${name(el)} ${Math.round(boxes[i].width)}×${Math.round(boxes[i].height)}`);
+      for (let j = i + 1; j < controls.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        const gap = Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
+        if (gap < 8 - 0.5) crowded.push(`${name(el)}·${name(controls[j])} ${Math.round(gap)}px`);
+      }
+    });
+    // Text that is wider than its box (the A/B tags cut long names on purpose).
+    for (const el of d.querySelectorAll('h1, h2, p:not(.visually-hidden), .hint, .score, .compare-value, .button-outline, .button-text, .seat')) {
+      if (shown(el) && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible') cut.push(`${name(el)} ${el.scrollWidth}>${el.clientWidth}`);
+      const box = el.getBoundingClientRect();
+      if (shown(el) && box.width && box.right > d.documentElement.clientWidth + 1) cut.push(`${name(el)}: 화면 밖 ${Math.round(box.right - d.documentElement.clientWidth)}px`);
+    }
+  }
+  const d = docs.at(-1), canvas = d.querySelector('#scene:not([hidden]) canvas');
+  const css = canvas?.getBoundingClientRect();
+  const view = d.querySelector('.view')?.getBoundingClientRect(), divider = d.querySelector('.divider')?.getBoundingClientRect();
+  return {
+    scrollX: Math.max(...docs.map(doc => doc.documentElement.scrollWidth - doc.documentElement.clientWidth)),
+    small, crowded, cut,
+    // Drawing-buffer pixels per CSS pixel, across and down (equal unless stretched).
+    canvas: canvas ? [canvas.width / css.width, canvas.height / css.height].map(r => Math.round(r * 100) / 100) : null,
+    // Each A/B tag stays in its own half of the comparison.
+    tagsInHalves: !divider || [...d.querySelectorAll('#view-content .tag')].every((tag, i) => { const r = tag.getBoundingClientRect(); return i === 0 ? r.right <= divider.left : r.left >= divider.right && r.right <= view.right; }),
+  };
+}
+
 // Waits until every key of `expected` matches the snapshot. Values are
 // compared as JSON, or tested when a RegExp or a function.
 async function expectState(page, what, snapshot, expected, args = [], timeout = 15000) {
@@ -313,6 +372,9 @@ const isNull = named('없음', got => got === null);
 const notNull = named('있음', got => typeof got === 'string' && got.length > 0);
 const has = item => named(`${item} 포함`, got => Array.isArray(got) && got.includes(item));
 const lacks = item => named(`${item} 없음`, got => Array.isArray(got) && !got.includes(item));
+const fitsPhone = { scrollX: named('가로 스크롤 없음', got => got <= 0), small: [], crowded: [], cut: [] };
+// Not stretched, and sharp enough: the 3D view caps its pixel ratio at 1.6 (src/scene.js).
+const sharpCanvas = named('늘어나지 않고 1.5배 이상', got => Array.isArray(got) && Math.abs(got[0] - got[1]) <= 0.02 && got[0] >= 1.5);
 const attr = value => String(value).replace(/["\\]/g, '\\$&');
 // Sets a field's text and fires "input" like typing (number boxes cannot be
 // selected for page.fill, and an empty text cannot be typed).
@@ -377,14 +439,9 @@ async function widgetChecks(t) {
   await t.step('widget.photo', '현장 사진: API로 올리고 일치 기록 → 다시 게시 → 현장 사진 보기', page, async () => {
     // The demo has no photos, so add one (shared with the audience) for seat A,
     // record it as matching, and publish again: only a new publication carries it.
-    let { event } = await livePublication(t.api);
-    const added = await t.api(`/events/${event.id}/evidence`, { method: 'POST', body: { expectedRevision: event.revision, seatLabel: seatA.label, photoDataUrl: `data:image/png;base64,${testPng().toString('base64')}`, capturedAt: '2026-11-20', eyeHeightM: 1.2, lens: 'UI 점검 합성 그림', note: 'UI 점검용으로 만든 그림이에요.', sharePhoto: true } });
-    event = (await t.api(`/events/${event.id}/reviews`, { method: 'POST', body: { expectedRevision: added.event.revision, evidenceId: added.evidence.id, status: 'matched', note: 'UI 점검' } })).event;
-    event = (await t.api(`/events/${event.id}/publish`, { method: 'POST', body: { expectedRevision: event.revision, mode: 'demo', seatLabels: event.model.seats.map(s => s.label), rightsConfirmed: true, reviewer: 'UI 점검', allowedOrigins: [] } })).event;
-    const { publication: republished } = await t.api(`/publications/${event.publication.slug}`);
-    if (!republished.evidence.some(e => e.seatLabel === seatA.label && e.assetId)) throw new Error(`다시 게시한 공연에 ${seatA.label}의 관객 공개 사진이 없어요.`);
+    const { slug: photoSlug, publication: republished } = await publishPhoto(t.api, seatA.label);
     const seat = await expectedSeat(republished, seatA.label);
-    await page.goto(`${t.base}/integration.html?publication=${event.publication.slug}`);
+    await page.goto(`${t.base}/integration.html?publication=${photoSlug}`);
     await page.click(`#seats .seat[data-label="${attr(seat.label)}"]`, { what: `예매 좌석 ${seat.label}` });
     await expectState(page, `${seat.label} 시야`, widgetSnapshot, { title: seat.title, score: seat.score, actions: has('photo') }, [FRAME]);
     await page.click('[data-action="photo"]', { frame: FRAME, what: '현장 사진 보기' });
@@ -405,6 +462,128 @@ async function noWebglChecks(t) {
     page.allowConsole(/^console\.error: THREE\.WebGLRenderer: /);
     await page.goto(`${t.base}/viewer.html?publication=${slug}&seat=${encodeURIComponent(seat.label)}`);
     await expectState(page, '3D를 볼 수 없다는 안내', widgetSnapshot, { panel: '이 브라우저에서는 3D를 볼 수 없어요', panelText: '아래 계산 결과는 그대로 볼 수 있어요.', title: seat.title, score: seat.score, sceneHidden: true });
+  });
+  await t.step('no-webgl.phone', '320×740 휴대폰: 안내와 계산 결과가 잘리지 않음', page, async () => {
+    page.allowConsole(/^console\.error: THREE\.WebGLRenderer: /);
+    await page.setViewport(320, 740, PHONE);
+    await page.goto(`${t.base}/viewer.html?publication=${slug}&seat=${encodeURIComponent(seat.label)}`);
+    await expectState(page, '3D를 볼 수 없다는 안내', widgetSnapshot, { panel: '이 브라우저에서는 3D를 볼 수 없어요', score: seat.score, announcement: seat.announcement });
+    await expectState(page, '320px 화면', phoneLayout, fitsPhone);
+  });
+}
+
+// ---- phone -----------------------------------------------------------------------
+const PHONE = { scale: 3, mobile: true, touch: true };
+
+async function phoneChecks(t) {
+  // The first seat on the booking map gets a field photo (if no seat has one yet).
+  let { slug, publication } = await livePublication(t.api);
+  const firstSeat = [...publication.model.seats].sort((a, b) => a.section.localeCompare(b.section) || a.row - b.row || a.x - b.x)[0].label;
+  if (!publication.evidence.some(e => e.assetId)) ({ slug, publication } = await publishPhoto(t.api, firstSeat));
+  const photoSeat = publication.evidence.find(e => e.assetId).seatLabel;
+  const labels = publication.model.seats.map(s => s.label);
+  const seatA = await expectedSeat(publication, photoSeat), seatB = await expectedSeat(publication, labels.find(label => label !== photoSeat && label !== labels[0]) ?? labels.at(-1));
+  const page = await t.newPage();
+  await page.setViewport(360, 800, PHONE);
+  const frameLayout = what => expectState(page, what, phoneLayout, fitsPhone, [FRAME]);
+  const frameDoc = `document.querySelector(${JSON.stringify(FRAME)}).contentDocument`;
+
+  await t.step('phone.before', '예매 화면 예시: 가로 스크롤 없음, 44px 좌석과 8px 간격, 위젯 첫 안내', page, async () => {
+    await page.goto(`${t.base}/integration.html?publication=${slug}`);
+    await page.waitFor('예매 좌석도에 게시한 좌석이 모두 나와야 해요', count => document.querySelectorAll('#seats .seat').length === count || `좌석 ${document.querySelectorAll('#seats .seat').length}개`, [labels.length]);
+    const media = await page.call(() => ({ coarse: matchMedia('(pointer: coarse)').matches, hoverNone: matchMedia('(hover: none)').matches, width: innerWidth, dpr: devicePixelRatio }));
+    if (!media.coarse || !media.hoverNone || media.width !== 360 || media.dpr !== 3) throw new Error(`휴대폰 흉내가 안 됐어요: ${JSON.stringify(media)}`);
+    await expectState(page, '위젯 첫 안내', widgetSnapshot, { panel: '좌석을 골라 주세요', frameHeight: heightSynced }, [FRAME]);
+    await frameLayout('첫 화면 배치');
+  });
+
+  await t.step('phone.seat', '좌석 누르기(터치): 비율·안내 문장·읽어 주는 문장, iframe 안 스크롤 없음, 3D 선명도', page, async () => {
+    await page.tap(`#seats .seat[data-label="${attr(seatA.label)}"]`, { what: `예매 좌석 ${seatA.label}` });
+    await expectState(page, `${seatA.label} 시야`, widgetSnapshot, {
+      title: seatA.title, score: seatA.score, description: seatA.description, pressed: [seatA.label], actions: has('photo'),
+      announcement: seatA.announcement, sceneLabel: named('좌석·비율·가리는 것', got => got?.startsWith(`${seatA.title} 좌석에서 본 3D 예상 시야. ${seatA.score}가 보여요. ${seatA.description}`)),
+      frameHeight: heightSynced,
+    }, [FRAME]);
+    await page.waitFor('위젯 3D 화면이 그려져야 해요', sceneColors, [FRAME, '#scene']);
+    await expectState(page, '한 좌석 배치', phoneLayout, { ...fitsPhone, canvas: sharpCanvas }, [FRAME]);
+  });
+
+  await t.step('phone.touch', '3D 위 끌기: 옆으로는 시야가 돌고, 위아래로는 예매 화면이 스크롤됨', page, async () => {
+    const box = () => page.call(frame => { scrollTo(0, 0); const host = document.querySelector(frame), r = host.contentDocument.querySelector('#scene canvas').getBoundingClientRect(), o = host.getBoundingClientRect(); return { x: o.left + r.left + r.width / 2, y: Math.min(o.top + r.top + r.height / 2, innerHeight - 20), renders: Number(host.contentDocument.querySelector('#scene canvas').dataset.renderCount) }; }, FRAME);
+    await page.call(frame => { const d = document.querySelector(frame).contentDocument; window.uiCheckSpoken = 0; new MutationObserver(list => { window.uiCheckSpoken += list.length; }).observe(d.querySelector('#announcement'), { childList: true, characterData: true, subtree: true }); }, FRAME);
+    let start = await box();
+    await page.touchDrag(start, { x: start.x - 120, y: start.y });
+    await page.waitFor('옆으로 끌면 3D 시야가 다시 그려져야 해요', (frame, before) => Number(document.querySelector(frame).contentDocument.querySelector('#scene canvas').dataset.renderCount) > before + 3 || '다시 그리지 않음', [FRAME, start.renders]);
+    start = await box();
+    await page.touchDrag(start, { x: start.x, y: start.y - 200 });
+    await page.waitFor('3D 위에서 위로 쓸면 예매 화면이 내려가야 해요', () => scrollY > 100 || `scrollY ${scrollY}`);
+    const spoken = await page.call(() => window.uiCheckSpoken);
+    if (spoken) throw new Error(`끄는 동안 읽어 주는 문장이 ${spoken}번 바뀌었어요.`);
+    await expectState(page, '끈 뒤', widgetSnapshot, { title: seatA.title, announcement: seatA.announcement }, [FRAME]);
+  });
+
+  await t.step('phone.compare', '두 좌석 비교: 반쪽 3D마다 A·B 이름표, 비율 줄바꿈 없음, iframe 높이', page, async () => {
+    await page.tap('[data-action="compare"]', { frame: FRAME, what: '다른 좌석과 비교' });
+    await expectState(page, '비교 대기', widgetSnapshot, { hint: '좌석도에서 비교할 좌석을 눌러 주세요.', announcement: '좌석도에서 비교할 좌석을 눌러 주세요.' }, [FRAME]);
+    await page.tap(`#seats .seat[data-label="${attr(seatB.label)}"]`, { what: `예매 좌석 ${seatB.label}` });
+    await expectState(page, `${seatA.label}·${seatB.label} 비교`, widgetSnapshot, {
+      title: '시야 비교', compare: [`A · ${seatA.title} = ${seatA.score}`, `B · ${seatB.title} = ${seatB.score}`], tags: [`A · ${seatA.title}`, `B · ${seatB.title}`],
+      announcement: compareAnnouncement(seatA, seatB), sceneLabel: /왼쪽은 A · .+, 오른쪽은 B · /, frameHeight: heightSynced,
+    }, [FRAME]);
+    await expectState(page, '비교 배치', phoneLayout, { ...fitsPhone, tagsInHalves: true }, [FRAME]);
+    const wraps = await page.call(frame => [...document.querySelector(frame).contentDocument.querySelectorAll('.compare-value')].filter(el => el.getClientRects().length > 1 || el.getBoundingClientRect().height > 48).map(el => el.textContent), FRAME);
+    if (wraps.length) throw new Error(`비율이 두 줄로 나뉘었어요: ${wraps.join(', ')}`);
+  });
+
+  await t.step('phone.rotate', '가로로 돌리기(800×360)와 되돌리기: 가로 스크롤 없음, iframe 높이 다시 맞춤', page, async () => {
+    await page.setViewport(800, 360, PHONE);
+    await expectState(page, '가로 화면', widgetSnapshot, { title: '시야 비교', frameHeight: heightSynced }, [FRAME]);
+    await frameLayout('가로 화면 배치');
+    await page.setViewport(360, 800, PHONE);
+    await expectState(page, '세로 화면', widgetSnapshot, { title: '시야 비교', frameHeight: heightSynced }, [FRAME]);
+    await page.tap('[data-action="end-compare"]', { frame: FRAME, what: '비교 끝내기' });
+    await page.tap(`#seats .seat[data-label="${attr(seatA.label)}"]`, { what: `예매 좌석 ${seatA.label}` });
+    await expectState(page, '비교 끝', widgetSnapshot, { title: seatA.title, compare: [], frameHeight: heightSynced }, [FRAME]);
+  });
+
+  await t.step('phone.photo', '현장 사진 보기·닫기(터치): 잘림 없음, iframe 높이', page, async () => {
+    await page.tap('[data-action="photo"]', { frame: FRAME, what: '현장 사진 보기' });
+    await expectState(page, '현장 사진', widgetSnapshot, { photoLoaded: true, tags: ['현장 사진'], meta: /^2026년 11월 20일 촬영/, frameHeight: heightSynced, announcement: seatA.announcement }, [FRAME]);
+    await frameLayout('현장 사진 배치');
+    await page.tap('[data-action="back-to-3d"]', { frame: FRAME, what: '3D 시야로 돌아가기' });
+    await expectState(page, '3D로 돌아오기', widgetSnapshot, { score: seatA.score, photoLoaded: false, frameHeight: heightSynced }, [FRAME]);
+  });
+
+  await t.step('phone.keyboard', '키보드: 좌석도 → 3D → 버튼 → 예매 화면, 초점 표시, Enter·Space·Esc 뒤에도 초점 유지', page, async () => {
+    const where = () => page.call(frame => { const a = document.activeElement; if (a !== document.querySelector(frame)) return `예매 화면 ${a.dataset.label ?? a.tagName.toLowerCase()}`; const b = a.contentDocument.activeElement; const ring = b.tagName === 'CANVAS' ? (b.closest('.view').classList.contains('scene-focused') ? 'ring' : 'no-ring') : getComputedStyle(b).outlineStyle === 'solid' ? 'ring' : 'no-ring'; return `위젯 ${b.dataset.action ?? b.tagName.toLowerCase()} ${ring}`; }, FRAME);
+    // From the last seat on the booking map, through the widget, back to the page.
+    await page.call(() => [...document.querySelectorAll('#seats .seat')].at(-1).focus());
+    const path = [];
+    for (let i = 0; i < 4; i++) { await page.press('Tab'); path.push(await where()); }
+    const expected = ['위젯 canvas ring', '위젯 compare ring', '위젯 photo ring'];
+    if (JSON.stringify(path.slice(0, 3)) !== JSON.stringify(expected) || !path[3].startsWith('예매 화면')) throw new Error(`Tab 순서: ${path.join(' → ')} (기대 ${expected.join(' → ')} → 예매 화면)`);
+    await page.call(frame => document.querySelector(frame).contentDocument.querySelector('[data-action="photo"]').focus(), FRAME);
+    await page.press('Enter');
+    await expectState(page, 'Enter로 현장 사진', widgetSnapshot, { photoLoaded: true, focus: 'back-to-3d' }, [FRAME]);
+    await page.press('Escape');
+    await expectState(page, 'Esc로 사진 닫기', widgetSnapshot, { photoLoaded: false, score: seatA.score, focus: 'photo' }, [FRAME]);
+    await page.call(frame => document.querySelector(frame).contentDocument.querySelector('[data-action="compare"]').focus(), FRAME);
+    await page.press('Enter');
+    await expectState(page, 'Enter로 비교 시작', widgetSnapshot, { actions: has('end-compare'), focus: 'end-compare' }, [FRAME]);
+    await page.press(' ');
+    await expectState(page, 'Space로 비교 끝', widgetSnapshot, { actions: has('compare'), focus: 'compare', frameHeight: heightSynced }, [FRAME]);
+  });
+
+  await t.step('phone.unavailable', '게시 중지: 위젯 안내·다시 확인 버튼이 잘리지 않고, 예매 화면에도 알림', page, async () => {
+    const { event } = await livePublication(t.api);
+    await t.api(`/events/${event.id}/unpublish`, { method: 'POST', body: { expectedRevision: event.revision } });
+    page.allowRequest(new RegExp(`/api/v1/publications/${slug}$`), 410);
+    // The widget checks again when its page becomes visible (or every 15 s).
+    await page.eval(`${frameDoc}.dispatchEvent(new Event('visibilitychange'))`);
+    await expectState(page, '멈춤 안내', widgetSnapshot, { panel: '지금은 시야를 볼 수 없어요', actions: ['retry'], announcement: /^지금은 시야를 볼 수 없어요\. 공연 측에서/, frameHeight: heightSynced }, [FRAME]);
+    await page.waitFor('예매 화면에 멈춤 안내가 나와야 해요', () => document.querySelector('#status').textContent.includes('시야 안내가 멈춘') || document.querySelector('#status').textContent);
+    await frameLayout('멈춤 안내 배치');
+    await livePublication(t.api);
   });
 }
 
@@ -830,7 +1009,7 @@ async function errorChecks(t) {
 }
 
 const RUNNERS = {
-  widget: widgetChecks, 'no-webgl': noWebglChecks, errors: errorChecks,
+  widget: widgetChecks, 'no-webgl': noWebglChecks, phone: phoneChecks, errors: errorChecks,
   'operator-1280': t => operatorChecks(t, 1280, 720), 'operator-1440': t => operatorChecks(t, 1440, 900),
 };
 
