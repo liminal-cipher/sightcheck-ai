@@ -131,6 +131,26 @@ export class Browser {
     await page.init();
     return page;
   }
+  // A cross-origin iframe runs in its own target; this attaches to the first
+  // one not attached yet whose URL contains `urlPart`, so a check can read the
+  // page inside it. The returned Page must not be closed: the frame belongs
+  // to its parent.
+  async frame(urlPart, { timeout = 15000 } = {}) {
+    const attached = new Set([...this.sessions.values()].map(page => page.targetId));
+    for (const start = Date.now(); ;) {
+      const { targetInfos } = await this.send('Target.getTargets');
+      const info = targetInfos.find(t => t.type === 'iframe' && t.url.includes(urlPart) && !attached.has(t.targetId));
+      if (info) {
+        const { sessionId } = await this.send('Target.attachToTarget', { targetId: info.targetId, flatten: true });
+        const page = new Page(this, info.targetId, sessionId, new URL(info.url).origin);
+        this.sessions.set(sessionId, page);
+        await Promise.all(['Runtime.enable', 'Log.enable'].map(method => page.send(method)));
+        return page;
+      }
+      if (Date.now() - start > timeout) throw new Error(`${urlPart}을(를) 연 다른 출처 iframe이 없어요.`);
+      await sleep(100);
+    }
+  }
   // Asks Chrome to quit, then kills the whole process tree if it lingers.
   async close() {
     const done = this.child.exitCode !== null || this.child.signalCode !== null;

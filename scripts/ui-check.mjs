@@ -10,6 +10,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, statSync, readdirSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,7 +68,7 @@ function parseArgs(argv) {
 }
 
 // ---- processes and temporary files --------------------------------------------
-const resources = { browsers: [], server: null, tempDir: null, profiles: [] };
+const resources = { browsers: [], server: null, hostServer: null, tempDir: null, profiles: [] };
 let cleaning = null, interrupted = false;
 
 function freePort() {
@@ -108,12 +109,28 @@ async function startServer(env, base) {
   }
   throw new SetupError(`앱 서버가 15초 안에 응답하지 않았어요:\n${output.trim()}`);
 }
+// A blank booking page on another origin (localhost, its own port) that
+// serves whatever HTML a check gives it: the embed code goes in verbatim.
+async function startHostPage() {
+  let page = '';
+  const server = resources.hostServer = http.createServer((req, res) => {
+    // Nothing else (the browser's favicon request gets an empty answer).
+    if (req.url !== '/') { res.writeHead(204); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(page);
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  const origin = `http://localhost:${server.address().port}`;
+  return { origin, serve(html) { page = html; return `${origin}/`; } };
+}
 async function removeDir(dir) {
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(error => console.error(`임시 폴더를 지우지 못했어요: ${dir} (${error.message})`));
 }
 function cleanup(keep) {
   cleaning ??= (async () => {
     await Promise.all(resources.browsers.map(browser => browser.close().catch(() => {})));
+    resources.hostServer?.closeAllConnections();
+    resources.hostServer?.close();
     const server = resources.server;
     if (server && server.child.exitCode === null && server.child.signalCode === null) {
       server.child.kill();
@@ -896,6 +913,8 @@ async function operatorChecks(t, width, height) {
     await expectState(page, '다시 좌석', operatorSnapshot, { mapView: 'seats', submit: '2개 좌석 게시하기' });
     await page.click('label[for="publication-mode-demo"]', { what: '검수 전 시연으로 공개' });
     await page.fill('#publication-reviewer', 'UI 점검');
+    // The stand-in booking site, where the copied embed code is pasted later.
+    await page.fill('#publication-origins', t.host.origin);
     await page.click('label[for="publication-rights"]', { what: '게시 권한 확인' });
     const form = await page.call(() => ({ mode: document.querySelector('#publication-mode-demo').checked, rights: document.querySelector('#publication-rights').checked, reviewer: document.querySelector('#publication-reviewer').value }));
     if (!form.mode || !form.rights || form.reviewer !== 'UI 점검') throw new Error(`게시 입력이 채워지지 않았어요: ${JSON.stringify(form)}`);
@@ -912,7 +931,50 @@ async function operatorChecks(t, width, height) {
     }, [wide]);
     const links = await page.call(() => ({ viewer: document.querySelector('#viewer-url').value, integration: document.querySelector('a.link[href*="/integration.html"]')?.href }));
     if (!/\/viewer\.html\?publication=[a-f0-9-]+$/.test(links.viewer) || !links.integration) throw new Error(`게시 링크가 이상해요: ${JSON.stringify(links)}`);
-    published = { labels, ...links, slug: new URL(links.viewer).searchParams.get('publication') };
+    // 코드 복사 copies this text as it is.
+    const code = await fieldValue(page, '#embed-code');
+    published = { labels, ...links, code, slug: new URL(links.viewer).searchParams.get('publication') };
+  });
+
+  // The copied code, pasted unchanged into a blank page of the allowed site,
+  // on a laptop and on a phone. The page's own seat map would call
+  // selectSeat; the widget's own compare button starts the comparison.
+  if (!wide) await t.step(`${name}.embed-code`, '복사한 삽입 코드를 허용한 사이트의 빈 페이지에 넣으면 1280×720과 휴대폰에서 안쪽 스크롤 없이 보임', page, async () => {
+    const { publication } = await t.api(`/publications/${published.slug}`);
+    const [a, b] = await Promise.all(published.labels.map(label => expectedSeat(publication, label)));
+    const url = t.host.serve(`<!doctype html>\n<html lang="ko">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>예매 사이트</title></head>\n<body>\n${published.code}\n</body>\n</html>\n`);
+    for (const [screen, w, h, options] of [['1280×720', 1280, 720, {}], ['휴대폰 360×800', 360, 800, PHONE]]) {
+      const host = await t.newPage();
+      await host.setViewport(w, h, options);
+      await host.goto(url);
+      // A tab behind others does not render, so the widget would not resize.
+      await host.send('Page.bringToFront');
+      const frame = await host.browser.frame(`publication=${published.slug}`);
+      const select = label => host.call(label => document.querySelector('[data-sightcheck-publication]').sightcheck.selectSeat(label), label);
+      // Frame height (booking page) equals the widget's height (inside the frame), with nothing scrolling inside.
+      const expectPasted = async (what, expected) => {
+        await expectState(frame, `${screen} · ${what}`, widgetSnapshot, expected);
+        for (const start = Date.now(); ;) {
+          const [outside, inside] = await Promise.all([
+            host.call(() => ({ frameHeight: document.querySelector('[data-sightcheck-publication] iframe').style.height, scrollX: document.documentElement.scrollWidth - document.documentElement.clientWidth })),
+            frame.call(() => ({ widgetHeight: Math.ceil(document.querySelector('.widget').getBoundingClientRect().height), innerScroll: document.documentElement.scrollHeight - innerHeight })),
+          ]);
+          if (outside.frameHeight === `${inside.widgetHeight}px` && inside.innerScroll <= 0 && outside.scrollX <= 0) return;
+          if (Date.now() - start > 5000) throw new Error(`${screen} · ${what}: iframe ${outside.frameHeight}, 위젯 ${inside.widgetHeight}px, 안쪽 스크롤 ${inside.innerScroll}px, 가로 스크롤 ${outside.scrollX}px`);
+          await sleep(100);
+        }
+      };
+      await expectState(frame, `${screen} · 위젯 준비`, widgetSnapshot, { panel: '좌석을 골라 주세요' });
+      await select(a.label);
+      await expectPasted(`좌석 ${a.label}`, { title: a.title, score: a.score });
+      // Clicked from inside the frame: mouse and touch input routed into a
+      // cross-origin frame sometimes stalls for a minute in headless Chrome.
+      await frame.call(() => document.querySelector('[data-action="compare"]').click());
+      await expectState(frame, `${screen} · 비교 시작`, widgetSnapshot, { actions: has('end-compare') });
+      await select(b.label);
+      await expectPasted(`${a.label}·${b.label} 비교`, { title: '시야 비교', compare: [`A · ${a.title} = ${a.score}`, `B · ${b.title} = ${b.score}`] });
+      await host.close();
+    }
   });
 
   const viewer = await t.newPage();
@@ -1128,6 +1190,7 @@ async function main() {
   if (note) console.log(`  ${note}`);
   await runNode('dist/server/demo.mjs', env);
   await startServer(env, base);
+  const host = await startHostPage();
   const api = apiClient(base);
   // Guard: the server must be reading the fresh demo store, not real data.
   const { projects } = await api('/projects');
@@ -1156,7 +1219,7 @@ async function main() {
     const pages = [];
     let groupFailed = false;
     const t = {
-      base, api, launch,
+      base, api, launch, host,
       async newPage(browser) {
         mainBrowser ??= await launch();
         const page = await (browser || mainBrowser).newPage({ origin: base });
