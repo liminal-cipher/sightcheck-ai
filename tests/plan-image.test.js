@@ -124,6 +124,16 @@ test('site photos answer too large, wrong type and unreadable like plan pictures
     assert.equal((await post(dataUrl(sized(1.5*1024*1024)))).status,200);
   }finally{await close();}
 });
+test('a photo date that is not text answers 422 and stores nothing',async()=>{
+  const {dir,repository,project,event,base,close}=await fixture();
+  try {
+    for(const capturedAt of [{toString:1},['2026-10-01'],20261001]) {
+      const response=await fetch(`${base}/api/v1/events/${event.id}/evidence`,json('POST',{expectedRevision:1,seatLabel:'C3',photoDataUrl:dataUrl(png),capturedAt,eyeHeightM:1.2,lens:'테스트',note:'날짜 형식 검증'})),data=await response.json();
+      assert.equal(response.status,422,JSON.stringify(capturedAt));assert.equal(data.code,'INVALID_INPUT');
+    }
+    assert.equal((await eventOf(repository,project)).evidence.length,0);assert.deepEqual(await assetFiles(dir),[]);
+  }finally{await close();}
+});
 test('in token mode the plan picture routes and its file need the operator login',async()=>{
   const token='test-only-key-with-more-than-24-characters';
   const {repository,project,event,base,close}=await fixture({adminToken:token});

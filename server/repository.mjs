@@ -202,7 +202,7 @@ export class Repository {
     if(data.length/4*3-(data.endsWith('==')?2:data.endsWith('=')?1:0)>1.5*1024*1024) tooLarge();
     const bytes=Buffer.from(data,'base64');
     if(bytes.length<16 || !isImage(kind,bytes)) fail('사진 파일의 내용이 JPEG·PNG·WebP 형식과 맞지 않습니다.',422,'INVALID_IMAGE','photoDataUrl');
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(input.capturedAt || '') || !Number.isFinite(Date.parse(input.capturedAt))) fail('사진 촬영일을 입력하세요.');
+    if(typeof input.capturedAt!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.capturedAt) ||!Number.isFinite(Date.parse(input.capturedAt))) fail('사진 촬영일을 입력하세요.');
     if(typeof input.eyeHeightM!=='number' || input.eyeHeightM<.9 || input.eyeHeightM>1.45) fail('촬영 눈높이는 0.9~1.45m여야 합니다.');
     const lens=text(input.lens,'렌즈·화각 조건',160),note=text(input.note,'촬영 조건 메모',500);
     const assetId=randomUUID(),extension=kind==='jpeg'?'jpg':kind;
