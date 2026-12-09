@@ -101,6 +101,29 @@ test('invalid plan pictures are refused with a status, code and field, and leave
     assert.equal((await assetFiles(dir)).length,1);
   }finally{await close();}
 });
+test('site photos answer too large, wrong type and unreadable like plan pictures',async()=>{
+  const {dir,event,base,close}=await fixture();
+  const post=photoDataUrl=>fetch(`${base}/api/v1/events/${event.id}/evidence`,json('POST',{expectedRevision:1,seatLabel:'C3',photoDataUrl,capturedAt:'2026-10-01',eyeHeightM:1.2,lens:'테스트',note:'크기·형식 검증'}));
+  const expect=async(value,status,code)=>{
+    const response=await post(value),data=await response.json();
+    assert.equal(response.status,status,JSON.stringify(data));assert.equal(data.code,code);assert.equal(data.field,'photoDataUrl');assert.equal(typeof data.error,'string');
+    return data;
+  };
+  const sized=bytes=>Buffer.concat([png.subarray(0,16),Buffer.alloc(bytes-16)]);
+  try {
+    // Just over 1.5 MiB decoded (a shorter data URL than the 2.2 MiB guard) and far over it: both 413.
+    assert.match((await expect(dataUrl(sized(1.5*1024*1024+1)),413,'PHOTO_TOO_LARGE')).error,/1\.5MB/);
+    assert.match((await expect(dataUrl(sized(1.7*1024*1024)),413,'PHOTO_TOO_LARGE')).error,/1\.5MB/);
+    assert.match((await expect(dataUrl(png,'image/gif'),415,'UNSUPPORTED_IMAGE')).error,/JPEG·PNG·WebP/);
+    await expect(dataUrl(jpeg,'image/png'),422,'INVALID_IMAGE');
+    await expect(dataUrl(png.subarray(0,12)),422,'INVALID_IMAGE');
+    await expect(`data:image/png;base64,${png.toString('base64').slice(0,-1)}`,422,'INVALID_IMAGE');
+    await expect('https://example.com/photo.png',422,'INVALID_IMAGE');
+    await expect(undefined,422,'INVALID_INPUT');
+    assert.deepEqual(await assetFiles(dir),[]);
+    assert.equal((await post(dataUrl(sized(1.5*1024*1024)))).status,200);
+  }finally{await close();}
+});
 test('in token mode the plan picture routes and its file need the operator login',async()=>{
   const token='test-only-key-with-more-than-24-characters';
   const {repository,project,event,base,close}=await fixture({adminToken:token});

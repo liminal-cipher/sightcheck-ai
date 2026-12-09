@@ -168,20 +168,29 @@ export class Repository {
     const {project,event}=this.event(s,id);checkRevision(event,input.expectedRevision);
     if(event.evidence.length>=100) fail('공연당 현장 사진 한도는 100개입니다.');
     if(!event.model.seats.some(x=>x.label===input.seatLabel)) fail('사진에 대응하는 좌석을 선택하세요.');
-    if(typeof input.photoDataUrl!=='string' || input.photoDataUrl.length>2.2*1024*1024) fail('사진은 1.5MB 이하로 압축하세요.',413);
-    const match=input.photoDataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
-    if(!match) fail('JPEG·PNG·WebP 사진이 필요합니다.');
-    const bytes=Buffer.from(match[2],'base64');
-    if(!isImage(match[1],bytes) || bytes.length<16 || bytes.length>1.5*1024*1024) fail('사진 파일 형식 또는 크기를 확인하세요.');
+    // Answers as setPlanImage does: 413 too large, 415 not JPEG/PNG/WebP, 422 unreadable.
+    const value=input.photoDataUrl,tooLarge=()=>fail('사진은 1.5MB 이하로 압축하세요.',413,'PHOTO_TOO_LARGE','photoDataUrl');
+    if(typeof value!=='string' || !value) fail('현장 사진이 필요합니다.',422,'INVALID_INPUT','photoDataUrl');
+    // Longer than any 1.5 MiB photo as base64: refused before it is parsed.
+    if(value.length>2.2*1024*1024) tooLarge();
+    const unreadable=()=>fail('사진을 읽지 못했습니다. 파일을 다시 선택하세요.',422,'INVALID_IMAGE','photoDataUrl');
+    const head=value.match(/^data:([^;,]*)(;base64)?,/);if(!head) unreadable();
+    const kind={'image/png':'png','image/jpeg':'jpeg','image/webp':'webp'}[head[1].toLowerCase()];
+    if(!kind) fail('JPEG·PNG·WebP 사진이 필요합니다.',415,'UNSUPPORTED_IMAGE','photoDataUrl');
+    const data=value.slice(head[0].length);
+    if(!head[2] || data.length%4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) unreadable();
+    if(data.length/4*3-(data.endsWith('==')?2:data.endsWith('=')?1:0)>1.5*1024*1024) tooLarge();
+    const bytes=Buffer.from(data,'base64');
+    if(bytes.length<16 || !isImage(kind,bytes)) fail('사진 파일의 내용이 JPEG·PNG·WebP 형식과 맞지 않습니다.',422,'INVALID_IMAGE','photoDataUrl');
     if(!/^\d{4}-\d{2}-\d{2}$/.test(input.capturedAt || '') || !Number.isFinite(Date.parse(input.capturedAt))) fail('사진 촬영일을 입력하세요.');
     if(typeof input.eyeHeightM!=='number' || input.eyeHeightM<.9 || input.eyeHeightM>1.45) fail('촬영 눈높이는 0.9~1.45m여야 합니다.');
     const lens=text(input.lens,'렌즈·화각 조건',160),note=text(input.note,'촬영 조건 메모',500);
-    const assetId=randomUUID(),extension=match[1]==='jpeg'?'jpg':match[1];
+    const assetId=randomUUID(),extension=kind==='jpeg'?'jpg':kind;
     const targetId=input.targetId || event.model.activeTargetId;
     if(!event.model.targets.some(t=>t.id===targetId)) fail('사진의 관람 대상을 확인하세요.');
     const evidence={id:randomUUID(),assetId,seatLabel:input.seatLabel,targetId,modelHash:geometryHash(event.model),capturedAt:input.capturedAt,eyeHeightM:input.eyeHeightM,lens,note,sharePhoto:input.sharePhoto===true,createdAt:now()};
     const file=path.join(this.directory,'assets',`${assetId}.${extension}`);created.push(file);await writeDurable(file,bytes);
-    s.assets.push({id:assetId,filename:`${assetId}.${extension}`,mime:`image/${match[1]}`});event.evidence.push(evidence);
+    s.assets.push({id:assetId,filename:`${assetId}.${extension}`,mime:`image/${kind}`});event.evidence.push(evidence);
     return {...this.touch(project,event),evidence};
   });}
   // The seat plan picture is for operators only: publish copies explicit fields and the public
