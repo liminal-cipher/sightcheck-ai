@@ -4,7 +4,7 @@
 
 54초짜리 1920×1080 60fps 제품 홍보 영상과 그 영상을 만드는 코드입니다. 영상 편집 프로그램은 쓰지 않았습니다. HTML 페이지에 장면을 그리고, 브라우저로 프레임을 한 장씩 캡처한 뒤 ffmpeg로 묶었습니다.
 
-- 완성본: [`output/sightcheck-promo-1080p60.mp4`](output/sightcheck-promo-1080p60.mp4)
+- 완성본: 영상 파일은 Git에 넣지 않았습니다(`output/`과 `out/`은 Git 제외 폴더). 아래 [실행](#실행)의 `npm run render`로 `out/sightcheck-promo.mp4`를 만듭니다.
 - 룩 카드(색·글꼴·모션 규칙): [LOOK.md](LOOK.md)
 - 장면 구성과 자막: [STORYBOARD.md](STORYBOARD.md)
 
