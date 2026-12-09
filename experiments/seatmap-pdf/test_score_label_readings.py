@@ -174,6 +174,52 @@ class ScoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.score()
 
+    def make_second_run(self):
+        """A repeat run: s0002 read differently, s0005 failed, s0006 now read; the rest unchanged."""
+        run2 = self.out / 'run2'
+        run2.mkdir()
+        (run2 / 'run.json').write_text(json.dumps({'model': 'claude-test'}), encoding='utf-8')
+        values = {**READINGS, 's0002': ('yes', 'main', '', 'A3', 'high', ''), 's0006': ('yes', 'main', 'A', '2', 'high', '')}
+        del values['s0005']
+        (run2 / 'result-01.json').write_text(json.dumps(
+            [reading(f'plan--{sid}', v) for sid, v in values.items()]), encoding='utf-8')
+        return run2
+
+    def test_compare_two_runs(self):
+        run2 = self.make_second_run()
+        summary = slr.score(self.out / 'label-items.json', self.run_dir, self.extraction,
+                            self.extraction / 'glyph-names.agent-unverified.csv',
+                            self.extraction / 'zone-names.agent-unverified.csv',
+                            self.run_dir / 'glyph-names.model-suggested.csv', compare_dir=run2)
+        compared = summary['compared_with']
+        self.assertIn('not accuracy', compared['interpretation'])
+        self.assertEqual((compared['same'], compared['different'], compared['only_this'], compared['only_other'],
+                          compared['both_without_reading']), (4, 1, 1, 1, 0))
+        self.assertEqual(compared['same_rate_where_both_read'], 0.8)
+        self.assertEqual(compared['same_all_fields_where_both_read'], 4)
+        self.assertEqual(compared['by_label_source']['text'], {'same': 1})
+        # Run 1: c01 A, c03 2, c04 B consistent. Run 2: c03 read as 3 once, so only c01 and c04.
+        self.assertEqual(compared['class_suggestions'], {
+            'consistent_in_both_same_character': 2, 'consistent_in_both_different_character': 0,
+            'consistent_in_this_only': 1, 'consistent_in_other_only': 0, 'consistent_in_neither': 2})
+        detail = json.loads((self.run_dir / 'label-compare-run2.json').read_text(encoding='utf-8'))
+        self.assertEqual(sorted((d['sample_id'], d['outcome']) for d in detail['differences']),
+                         [('plan--s0002', 'different'), ('plan--s0005', 'only_this'), ('plan--s0006', 'only_other')])
+
+    def test_suggestions_of_another_run_are_not_overwritten(self):
+        shared = self.out / 'glyph-names.model-suggested.csv'
+        self.score(shared)
+        self.score(shared)  # the same run may rewrite its own file
+        run2 = self.make_second_run()
+        with self.assertRaises(ValueError):
+            slr.score(self.out / 'label-items.json', run2, self.extraction,
+                      self.extraction / 'glyph-names.agent-unverified.csv',
+                      self.extraction / 'zone-names.agent-unverified.csv', shared)
+        self.assertIn('run run;', shared.read_text(encoding='utf-8-sig'))
+        slr.score(self.out / 'label-items.json', run2, self.extraction,
+                  self.extraction / 'glyph-names.agent-unverified.csv',
+                  self.extraction / 'zone-names.agent-unverified.csv', run2 / 'glyph-names.model-suggested.csv')
+
     def test_cli(self):
         run = subprocess.run([sys.executable, str(BASE / 'score_label_readings.py'), str(self.run_dir),
                               '--extraction-dir', str(self.extraction)], capture_output=True, text=True)

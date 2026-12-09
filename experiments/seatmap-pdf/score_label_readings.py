@@ -26,9 +26,15 @@ otherwise the label is row + number (row "C", number "12" -> "C12").
    (apply_glyph_names.py refuses it as a names file) and is never written over
    the owner's glyph-names.csv.
 
-Writes <run-dir>/label-scores.json and <run-dir>/label-readings.csv, and the
-suggestion file (default: next to the run folder), all in the Git-ignored
-output folder. Prints the summary.
+With --compare-with OTHER_RUN (experiment N11), each item's model string is
+also compared with the other run's: same, different, or read by one run only;
+and the classes each run found consistent are compared. For a repeat with the
+same settings this measures stability; for another model it is agreement.
+
+Writes <run-dir>/label-scores.json and <run-dir>/label-readings.csv (and
+label-compare-<other>.json), and the suggestion file (default: next to the run
+folder; a file holding another run's suggestions is never overwritten), all in
+the Git-ignored output folder. Prints the summary.
 """
 from __future__ import annotations
 
@@ -230,8 +236,8 @@ def reader_fields(items, readings, failed):
 
 # ---------------------------------------------------------------- metric 4
 
-def suggestion_rows(purity, model):
-    provenance = f'{model} reading via class purity; model-derived, unverified, not a human name'
+def suggestion_rows(purity, model, run_name):
+    provenance = f'{model} run {run_name}; class purity; model-derived, unverified, not a human name'
     rows = []
     for c in purity['classes']:
         rows.append({'class_id': c['class_id'],
@@ -244,18 +250,80 @@ def suggestion_rows(purity, model):
 
 
 def write_suggestions(path: Path, rows):
+    """Write the suggestion file; never the owner's names file, never over another run's suggestions."""
     if path.name == 'glyph-names.csv':
         raise ValueError('Refusing to write model suggestions into the owner\'s glyph-names.csv')
+    if path.exists() and rows:
+        with path.open(encoding='utf-8-sig') as f:
+            old = next(csv.DictReader(f), {}).get('provenance', '')
+        if old.split(';')[0] != rows[0]['provenance'].split(';')[0]:
+            raise ValueError(f'{path} holds suggestions of another run ({old.split(";")[0]}); '
+                             'pass --suggestions with a path of this run')
     with path.open('w', encoding='utf-8-sig', newline='') as f:
         writer = csv.DictWriter(f, SUGGESTION_FIELDS)
         writer.writeheader()
         writer.writerows(rows)
 
 
+# ---------------------------------------------------------------- two runs (N11)
+
+def compare_runs(items, readings, other, purity, other_purity):
+    """Per item: does this run give the same label string as the other run? Plus the class suggestions of both.
+
+    Agreement between two readings is not accuracy; for a repeat of the same settings it measures stability.
+    """
+    counts = defaultdict(Counter)
+    differences = []
+    same_fields = 0
+    for it in items:
+        kind = 'text' if it['label_source'] == 'text' else 'glyphs'
+        a, b = readings.get(it['sample_id']), other.get(it['sample_id'])
+        sa, sb = model_string(a)[0], model_string(b)[0]
+        if sa is None and sb is None:
+            outcome = 'both_without_reading'
+        elif sa is None or sb is None:
+            outcome = 'only_other' if sa is None else 'only_this'
+        else:
+            outcome = 'same' if sa == sb else 'different'
+            same_fields += all(a.get(k) == b.get(k) for k in ('is_seat', 'zone', 'row', 'number', 'confidence'))
+        counts[kind][outcome] += 1
+        if outcome != 'same':
+            differences.append({'sample_id': it['sample_id'], 'label_source': it['label_source'], 'outcome': outcome,
+                                'this': sa, 'other': sb,
+                                'this_confidence': (a or {}).get('confidence'),
+                                'other_confidence': (b or {}).get('confidence')})
+    mine = {c['class_id']: c for c in purity['classes']}
+    theirs = {c['class_id']: c for c in other_purity['classes']}
+    classes = Counter()
+    for cid, c in mine.items():
+        o = theirs[cid]
+        if c['status'] == 'consistent' and o['status'] == 'consistent':
+            classes['consistent_in_both_same_character' if c['majority'] == o['majority']
+                    else 'consistent_in_both_different_character'] += 1
+        elif c['status'] == 'consistent' or o['status'] == 'consistent':
+            classes['consistent_in_this_only' if c['status'] == 'consistent' else 'consistent_in_other_only'] += 1
+        else:
+            classes['consistent_in_neither'] += 1
+    total = Counter()
+    for c in counts.values():
+        total.update(c)
+    both = total['same'] + total['different']
+    return {'interpretation': 'agreement between two model readings; not accuracy',
+            'items': len(items), **{k: total.get(k, 0) for k in
+                                    ('same', 'different', 'only_this', 'only_other', 'both_without_reading')},
+            'same_rate_where_both_read': round(total['same'] / both, 4) if both else None,
+            'same_all_fields_where_both_read': same_fields,
+            'by_label_source': {k: dict(v) for k, v in sorted(counts.items())},
+            'class_suggestions': {k: classes.get(k, 0) for k in
+                                  ('consistent_in_both_same_character', 'consistent_in_both_different_character',
+                                   'consistent_in_this_only', 'consistent_in_other_only', 'consistent_in_neither')},
+            'differences': differences}
+
+
 # ---------------------------------------------------------------- run
 
 def score(items_path: Path, run_dir: Path, extraction_dir: Path, names_path: Path, zones_path: Path | None,
-          suggestions_path: Path):
+          suggestions_path: Path, compare_dir: Path | None = None):
     items = load_items(items_path)
     readings, failed = load_readings(run_dir)
     unknown = sorted(set(readings) - {it['sample_id'] for it in items})
@@ -271,7 +339,7 @@ def score(items_path: Path, run_dir: Path, extraction_dir: Path, names_path: Pat
     pipeline = pipeline_labels(items, seats, names, read_zone_names(zones_path))
     agree = agreement(items, readings, pipeline)
     fields = reader_fields(items, readings, failed)
-    write_suggestions(suggestions_path, suggestion_rows(purity, model))
+    write_suggestions(suggestions_path, suggestion_rows(purity, model, run_dir.name))
 
     with (run_dir / 'label-readings.csv').open('w', encoding='utf-8-sig', newline='') as f:
         writer = csv.DictWriter(f, READING_FIELDS)
@@ -306,6 +374,17 @@ def score(items_path: Path, run_dir: Path, extraction_dir: Path, names_path: Pat
         'suggested_classes': sum(1 for c in purity['classes'] if c['status'] == 'consistent'),
     }
     report = {'summary': summary, 'class_purity': purity, 'pipeline_agreement': agree, 'reader_fields': fields}
+    if compare_dir is not None:
+        other, _ = load_readings(compare_dir)
+        unknown = sorted(set(other) - {it['sample_id'] for it in items})
+        if unknown:
+            raise ValueError(f'Readings of {compare_dir.name} for IDs not in the item list: {unknown[:5]}')
+        comparison = compare_runs(items, readings, other, purity, class_purity(items, other, class_ids))
+        comparison['other_run'] = compare_dir.name
+        (run_dir / f'label-compare-{compare_dir.name}.json').write_text(
+            json.dumps(comparison, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+        summary['compared_with'] = {k: v for k, v in comparison.items() if k != 'differences'}
+        report['summary'] = summary
     (run_dir / 'label-scores.json').write_text(json.dumps(report, ensure_ascii=False, indent=1) + '\n',
                                                encoding='utf-8')
     return summary
@@ -323,13 +402,17 @@ def main() -> int:
     parser.add_argument('--pipeline-zones', type=Path,
                         help='Zone names (default: <extraction-dir>/zone-names.agent-unverified.csv)')
     parser.add_argument('--suggestions', type=Path,
-                        help='Output (default: <run-dir>/../glyph-names.model-suggested.csv)')
+                        help='Output (default: <run-dir>/../glyph-names.model-suggested.csv; refused when it '
+                             'holds another run\'s suggestions)')
+    parser.add_argument('--compare-with', type=Path,
+                        help='Another run folder over the same items: per-item label agreement and class '
+                             'suggestions of both, written to <run-dir>/label-compare-<other>.json')
     args = parser.parse_args()
     run_dir = args.run_dir
     summary = score(args.items or run_dir.parent / 'label-items.json', run_dir, args.extraction_dir,
                     args.pipeline_names or args.extraction_dir / 'glyph-names.agent-unverified.csv',
                     args.pipeline_zones or args.extraction_dir / 'zone-names.agent-unverified.csv',
-                    args.suggestions or run_dir.parent / 'glyph-names.model-suggested.csv')
+                    args.suggestions or run_dir.parent / 'glyph-names.model-suggested.csv', args.compare_with)
     print(json.dumps(summary, ensure_ascii=False, indent=1))
     return 0
 

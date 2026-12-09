@@ -303,3 +303,37 @@ $he = 'experiments/seatmap-pdf/output/ntok-api/haeorum'
 - 검출 기준과 행 조각 규칙은 이 도면들을 보면서 정했다. 하늘의 회색 테두리 규칙은 칸 2개를 보고 만들었다.
 - 하늘의 검출 재현율과 해오름 행 조각의 정확성은 사람이 확인하지 않았다.
 - 고정 표본 150칸과 N5 사본은 실제 다른 도면이 아니다.
+
+## 추가 실행 (2차 계획)
+
+1차 계획의 14개 실행을 제출한 뒤에 덧붙인 실행이다. 각 절은 그 실행을 제출하기 전에 커밋한다. 절마다 쓴 시점에 어떤 결과를 이미 보았는지 적는다.
+
+예산 규칙은 하나를 더한다: "이미 `collect`한 실행의 실제 비용 + 아직 `collect`하지 않았거나 제출하지 않은 실행의 제출 상한(`--max-cost`)"이 $75를 넘으면 제출하지 않는다. 1차 계획의 N3 $8, 나머지 $65 구분은 추가 실행에는 쓰지 않고 전체 $75만 본다.
+
+### N11 달오름 라벨 판독의 반복과 모델 비교 (N3 추가 실행)
+
+- **질문**: N3의 라벨 판독은 같은 조건으로 다시 읽어도 같은가(N11a)? Opus 5.5는 Sonnet과 같은 라벨을 읽는가(N11b)? 글자 모양 묶음의 "일관됨" 판정이 실행이나 모델에 따라 바뀌는가?
+- **입력**: N3와 같은 512개 항목과 같은 이미지(`output/ntok-api/dalorum/label-items.json`, SHA-256 `fdd1bb83…`, 이미지 요약 `f4ca87b7…`). 새로 그리지 않는다.
+- **실행**:
+  - N11a: 고정 조건 그대로 한 번 더. 실행 이름 `api-sonnet-high-labels-r2`.
+  - N11b: 모델만 Opus 5.5(`claude-opus-5-5`)로 바꾼다. effort `high`, 프롬프트, thinking, `max_tokens`는 같다. 실행 이름 `api-opus-high-labels`.
+  - 두 실행 모두 2026-12-09에 `plan`(API 키 없이, 보낸 것 없음)을 돌려 `run.json`을 고정했다.
+- **지표** (`score_label_readings.py --compare-with`; 라벨 문자열을 만드는 규칙은 N3와 같다):
+  1. 항목마다 N3(`api-sonnet-high-labels`)와 라벨 문자열이 같은지: 같음 / 다름 / 한쪽만 답 / 둘 다 답 없음. 둘 다 답한 항목에서 같음의 비율, 다섯 필드(`is_seat`, `zone`, `row`, `number`, `confidence`)가 모두 같은 항목 수도 적는다.
+  2. N3의 지표(묶음 순수성, 에이전트 이름표와의 일치, 실패·확신하지 않는 답, 라벨이 담긴 필드)를 각 실행에 대해 따로 잰다. N11b에서는 Opus만으로 잰 글자 모양 묶음 순수성(일관됨 / 일관되지 않음 / 정렬된 라벨 없음)이 핵심이다.
+  3. 묶음 42개의 일관됨 판정을 N3와 비교한다: 두 실행 모두 일관되고 글자가 같음 / 모두 일관되지만 글자가 다름 / 한쪽만 일관됨 / 둘 다 아님.
+  4. N11a는 안정성(같은 판독기의 반복), N11b는 두 모델 사이의 일치다. 어느 것도 정확도가 아니다.
+- **눈여겨볼 결과**: N11a에서 라벨이 바뀐 항목이 하나라도 있는 경우(첫 공연장 Sonnet `high`는 70칸 × 다섯 번에서 바뀐 답이 없었다). 실행이나 모델에 따라 일관됨 판정이나 제안 글자가 달라지는 묶음. 두 모델이 둘 다 읽었는데 라벨이 다른 항목.
+- **비용** (Batch 가격 추정): N11a 약 $3.1(`plan` 상한 $3.54, `--assume-output-tokens 300`), N11b 약 $6.3(`plan` 상한 $7.09). 합계 약 $9.4. 제출 상한 `--max-cost`는 N11a 5, N11b 9.
+- **출력**: 각 실행 폴더에 `label-scores.json`, `label-readings.csv`, `label-compare-api-sonnet-high-labels.json`과 그 실행의 `glyph-names.model-suggested.csv`. N3의 제안 파일(`output/ntok-api/dalorum/glyph-names.model-suggested.csv`)은 덮어쓰지 않는다(다른 실행의 파일이면 스크립트가 거부한다).
+- **작성 시점**: 이 절은 N3 Batch를 제출한 뒤, N3 판독 결과를 하나도 보기 전에 썼다.
+
+```powershell
+$da = 'experiments/seatmap-pdf/output/ntok-api/dalorum'
+& $seatmapPython experiments/seatmap-pdf/claude_preread.py submit --name api-sonnet-high-labels-r2 --model sonnet --effort high --cells "$da/label-items.json" --output-dir $da --assume-output-tokens 300 --max-cost 5
+& $seatmapPython experiments/seatmap-pdf/claude_preread.py submit --name api-opus-high-labels --model opus --effort high --cells "$da/label-items.json" --output-dir $da --assume-output-tokens 300 --max-cost 9
+& $seatmapPython experiments/seatmap-pdf/claude_preread.py collect --name api-sonnet-high-labels-r2 --output-dir $da
+& $seatmapPython experiments/seatmap-pdf/claude_preread.py collect --name api-opus-high-labels --output-dir $da
+& $seatmapPython experiments/seatmap-pdf/score_label_readings.py "$da/api-sonnet-high-labels-r2" --compare-with "$da/api-sonnet-high-labels" --suggestions "$da/api-sonnet-high-labels-r2/glyph-names.model-suggested.csv"
+& $seatmapPython experiments/seatmap-pdf/score_label_readings.py "$da/api-opus-high-labels" --compare-with "$da/api-sonnet-high-labels" --suggestions "$da/api-opus-high-labels/glyph-names.model-suggested.csv"
+```
