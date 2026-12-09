@@ -626,11 +626,13 @@ async function uploadPlan(input, where) {
   const file = input.files[0];
   input.value = '';
   if (!file || !ready() || state.busy || state.loading) return;
-  const report = where === 'dialog' ? notify : panelNotice, replacing = !!planPicture();
+  const report = where === 'dialog' ? notify : panelNotice, replacing = !!planPicture(), eventId = state.event.id;
   state.planNotice = null;
   let payload;
   try { payload = await readPlanFile(file); }
-  catch (error) { report(error.message, 'error', '원본 도면을 올리지 못했어요'); return; }
+  catch (error) { if (state.event?.id === eventId) report(error.message, 'error', '원본 도면을 올리지 못했어요'); return; }
+  // Reading a large picture takes a moment; a show picked meanwhile must not get this picture.
+  if (state.event?.id !== eventId) { toast('공연을 바꿔서 원본 도면은 올리지 않았어요.'); return; }
   state.planUploading = true; renderSeatMap();
   try { await mutation(() => planRequest('PUT', payload), replacing ? '원본 도면을 바꿨어요.' : '원본 도면을 올렸어요.', report); }
   finally { state.planUploading = false; renderSeatMap(); applyBusy(); }
