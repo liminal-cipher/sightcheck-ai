@@ -8,6 +8,19 @@
 
 각 기록은 그 날짜의 코드에 대한 것이며 이후 변경으로 달라졌을 수 있습니다. 2026-10-06 이전 기록은 당시 README에 있던 문장을 옮긴 것입니다. 모든 기록은 합성 입력과 가상 공간의 검사이며 실제 공연장 시야 정확도 검증이 아닙니다.
 
+## 2026-12-09 (새 clone 점검)
+
+`main`(`d0548c7`)을 새로 clone한 폴더에서 README의 실행 방법을 처음 보는 사람처럼 Windows PowerShell로 따라 했습니다. Node 24.20, npm 11.19, Python 3.13이었고, 아래 숫자는 모두 직접 실행한 값입니다.
+
+- `npm install --package-lock=false`(30개 패키지)와 `npm run build` 통과. npm 11은 `tesseract.js` 설치 스크립트 경고와 Vite 8.3.1의 개발 서버 관련 보안 권고("1 high severity vulnerability")를 알렸습니다. pnpm이 없어 `pnpm install --frozen-lockfile`은 확인하지 않았습니다.
+- `npm test` 68개 통과. `npm run test:ui` 통과 49 · 실패 0 · 건너뜀 0(Playwright Chromium). 새 가상 환경에 `cv-requirements.txt`만 설치한 좌석 배치도 실험 Python 테스트 176개 통과.
+- 임시 데이터 폴더로 `npm run demo`(두 번), `npm start`, `npm run dev`, `npm run test:vlm`, `node scripts/check-ocr.mjs`(20개)가 문서대로 동작했습니다.
+- [시연 순서](demo-walkthrough.md)를 헤드리스 Chrome으로 따라갔습니다. 운영 스튜디오 네 단계, 게시 링크와 iframe 코드(높이 567), 예매 화면 위젯의 C3 69%·D3 100% 비교, `/index.html`의 C3·D3 69%·100%와 C3 하단 표본 20%, A2 라이브 전환 84%, 예시 도면 OCR 20개가 문서와 같았습니다.
+- 토큰 모드: 32자 토큰으로 켠 서버가 로그인 전 401 `AUTH_REQUIRED`, 틀린 토큰에 401 `AUTH_FAILED`로 답했고, 운영 스튜디오에서 로그인하자 공연이 열렸습니다(Chrome, `http://127.0.0.1`). 24자보다 짧은 토큰으로는 서버가 시작하지 않았습니다.
+- `start.ps1`은 Windows PowerShell 5.1에서 늘 실패했습니다. BOM 없는 UTF-8이라 한글 확인 문구가 깨졌고, `Invoke-WebRequest`가 `-UseBasicParsing` 없이 오류를 냈으며, 실패한 뒤에도 서버가 창 없이 남았습니다. 고친 뒤 빈 포트 고르기, 이미 켜진 서버 열기, 포트가 막혔을 때 알리고 서버를 남기지 않는 것을 확인했습니다.
+- 평소대로 실행한 뒤 `git status`에 남는 것: `core.autocrlf`가 켜진 Windows에서 빌드가 다시 쓴 `public/licenses/` 파일 다섯 개(줄 끝 문자만 다름), `npm run test:vlm`이 다시 쓴 `experiments/vlm-spike/`의 JSON 네 개.
+- 아무 데서도 쓰지 않는 스크린샷 여섯 장을 지웠고, README의 실행 방법과 `.env.example`을 고쳤으며 [인수인계 안내](../handoff.md)를 추가했습니다.
+
 ## 2026-12-09 (저녁)
 
 운영자 화면의 원본 도면 보기, 좌석 받침 상자 인스턴싱, 국립극장 API 실험 도구와 사전 등록 계획이 들어온 `main`(`8a27fe9`)을 문서 작업용 작업 트리에서 다시 확인했습니다. 따로 적지 않은 숫자는 이 기록을 쓰며 직접 실행해 본 값입니다.
