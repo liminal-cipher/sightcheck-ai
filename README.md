@@ -242,7 +242,7 @@ npm run test:ui
 npm run test:vlm
 ```
 
-`test:vlm`은 저장된 VLM JSON과 가상 실측 입력을 기존 API에 전달해 20석·20개 카메라·가림 계산을 확인하고 `experiments/vlm-spike/`의 결과 JSON을 다시 씁니다. 실행 시각 같은 값이 바뀌어 `git status`에 나오므로, 결과를 바꿀 생각이 없으면 `git restore -- experiments/vlm-spike`로 되돌립니다. 유료 모델을 호출하거나 새 VLM 추론을 수행하지 않습니다.
+`test:vlm`은 저장된 VLM JSON과 가상 실측 입력을 기존 API에 전달해 20석·20개 카메라·가림 계산을 확인합니다. 결과 JSON은 Git이 무시하는 `experiments/vlm-spike/output/`에 씁니다. `experiments/vlm-spike/`에 있는 같은 이름의 JSON은 실험 당시의 기록이며 이 명령이 바꾸지 않습니다. 유료 모델을 호출하거나 새 VLM 추론을 수행하지 않습니다.
 
 좌석 배치도 실험의 테스트는 저장소 안의 코드만으로 돌아갑니다. `npm install` 뒤 저장소 폴더에서 실행합니다(가상 환경 `.venv`는 Git에 들어가지 않습니다).
 

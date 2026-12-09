@@ -124,4 +124,4 @@ Python 테스트의 설치와 명령은 [README의 실험 실행](../README.md#�
 - **사전 등록한 실험 계획은 결과를 본 뒤 고치지 않습니다.** `experiments/seatmap-pdf/api-experiment-plan*.md`는 결과를 보기 전에 커밋해 고정한 것입니다. 계획과 다르게 한 점은 실험 보고서에 이유와 함께 적습니다.
 - **문서 규칙은 [문서 목차](README.md)의 "문서 작성 규칙"을 따릅니다.** 숫자의 원본은 한 곳에 두고, 날짜가 붙은 확인 결과는 검증 기록에 추가하며, README에는 변경 이력을 쓰지 않습니다.
 - **커밋 메시지**는 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) 형식으로 영어로 씁니다. 예: `fix(operator): show the whole embed code`. 제목은 접두어까지 50자 이내, 접두어 뒤는 소문자로 시작하고 마침표를 찍지 않습니다. 본문은 한 줄 72자 이내로 무엇을 왜 바꿨는지 적습니다.
-- **커밋 전에** `npm test`를 돌리고, 화면을 바꿨다면 `npm run build`와 `npm run test:ui`도 돌립니다. `npm run test:vlm`이 다시 쓴 `experiments/vlm-spike/`의 JSON은 되돌린 뒤 커밋합니다.
+- **커밋 전에** `npm test`를 돌리고, 화면을 바꿨다면 `npm run build`와 `npm run test:ui`도 돌립니다.

@@ -136,7 +136,7 @@ experiments/vlm-spike/fixtures/base-vlm-output.json
 | --- | --- |
 | adapter.mjs | base 샘플 전용 allowlist adapter |
 | adapter.test.mjs | 입력 출처·변경 영향·측정값 누락·railing 분리 테스트 4개 |
-| run-spike.mjs | 기존 HTTP API 및 viewer camera 메서드 실행, 결과 저장 |
+| run-spike.mjs | 기존 HTTP API 및 viewer camera 메서드 실행, 결과 저장(2026-12-09부터 `output/`에 저장) |
 | convert-input.json | VLM pixel + human fixture를 합친 실제 API 입력 |
 | conversion-result.json | 기존 convert API 응답 전체 |
 | model.json | 기존 UI에서 import할 schema 2 모델 |
@@ -168,6 +168,8 @@ node experiments/vlm-spike/run-spike.mjs
 npm test
 npm run build
 ```
+
+2026-12-09부터 `run-spike.mjs`(`npm run test:vlm`)는 결과 JSON 네 개를 Git이 무시하는 `experiments/vlm-spike/output/`에 쓴다. 이 보고서와 같은 폴더에 있는 같은 이름의 JSON은 위 실행의 기록이므로 다시 실행해도 바뀌지 않는다. 2026-12-09에 다시 실행한 결과는 기록과 비교해 실행 시각(`executedAt`), 모델의 `updatedAt` 날짜, 옮긴 입력 파일의 경로(`fixtures/`)만 달랐고 입력 SHA-256과 계산 결과는 같았다.
 
 완료된 UI 확인을 재현하려면 개발 서버로 실행한다. 실험 HTML/JSON은 production build의 기본 배포 엔트리에 추가하지 않았다.
 

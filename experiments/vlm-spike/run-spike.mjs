@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import http from 'node:http';
 import * as THREE from 'three';
@@ -80,7 +80,10 @@ try {
       JSON.stringify(input.calibration.stageLeft) === JSON.stringify(fixture.calibration.stageLeft) && JSON.stringify(input.calibration.stageRight) === JSON.stringify(fixture.calibration.stageRight),
     railing: {seatCount: railing.seats.length, obstacle: rail, converted: false},
   };
+  // The JSON files next to this script are the recorded run. A new run writes to output/, which Git ignores.
+  const outputDir = new URL('output/', import.meta.url);
+  await mkdir(outputDir, {recursive: true});
   for (const [name, data] of Object.entries({'convert-input.json': input, 'conversion-result.json': converted, 'model.json': converted.model, 'run-results.json': result}))
-    await writeFile(new URL(name, import.meta.url), JSON.stringify(data, null, 2) + '\n');
+    await writeFile(new URL(name, outputDir), JSON.stringify(data, null, 2) + '\n');
   console.log(JSON.stringify(result, null, 2));
 } finally {await new Promise(resolve => server.close(resolve));}
