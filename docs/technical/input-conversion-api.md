@@ -197,7 +197,7 @@ ID(`:id`, `:slug`, `:assetId`)는 소문자 16진수와 `-`로 된 UUID다. "운
 
 ### 현장 사진과 대조
 
-- `POST /api/v1/events/:id/evidence` 본문: `expectedRevision`, `seatLabel`, `photoDataUrl`(JPEG·PNG·WebP를 base64로 쓴 data URL, 풀었을 때 1.5MiB 이하), `capturedAt`(`YYYY-MM-DD`), `eyeHeightM`(0.9~1.45), `lens`, `note`, `sharePhoto`(관객에게 보일지, 올릴 때만 정함), 선택 `targetId`. 공연마다 사진은 100개까지다.
+- `POST /api/v1/events/:id/evidence` 본문: `expectedRevision`, `seatLabel`, `photoDataUrl`(JPEG·PNG·WebP를 base64로 쓴 data URL, 풀었을 때 1.5MiB 이하), `capturedAt`(`YYYY-MM-DD` 형식의 글자. 글자가 아니거나 날짜가 아니면 422), `eyeHeightM`(0.9~1.45), `lens`, `note`, `sharePhoto`(관객에게 보일지, 올릴 때만 정함), 선택 `targetId`. 공연마다 사진은 100개까지다.
 - 사진 오류는 원본 도면 그림과 같은 방식으로 답하고 `field`는 `photoDataUrl`이다. data URL이 2.2MiB를 넘거나 풀어 낸 사진이 1.5MiB를 넘으면 413 `PHOTO_TOO_LARGE`, JPEG·PNG·WebP가 아니면 415 `UNSUPPORTED_IMAGE`, base64 data URL이 아니거나 내용이 형식과 맞지 않으면 422 `INVALID_IMAGE`, 사진이 없으면 422 `INVALID_INPUT`이다. 413 `INVALID_INPUT`은 요청 본문 전체가 3MiB를 넘을 때뿐이다.
 - `POST /api/v1/events/:id/reviews` 본문: `expectedRevision`, `evidenceId`, `status`(`matched` 또는 `mismatch`), `note`. 사진을 찍은 뒤 배치가 바뀌었으면 409 `STALE_EVIDENCE`다. 공연마다 대조 기록은 1,000개까지다.
 - 게시 중인 좌석과 관람 대상에 `mismatch`를 남기면 그 게시는 재검토 상태가 되어 410으로 멈춘다.
@@ -209,13 +209,29 @@ ID(`:id`, `:slug`, `:assetId`)는 소문자 16진수와 `-`로 된 UUID다. "운
 - `demo`는 사진 대조 없이 게시한다. 관객 화면에 시연이라는 표시는 따로 나오지 않는다.
 - 게시할 때마다 새 `slug`가 생기고 같은 공연의 예전 게시는 멈춘다. 멈춘 게시는 오래된 링크에 410을 답하고 사용 횟수를 합산하는 데 필요한 값만 남긴다.
 - 게시는 그 시점 모델의 복사본에서 고른 좌석만 담는다. 배치(좌석·관람 대상·설치물·공간 종류)나 적용 회차가 바뀌면 게시가 멈춘다(410). 사진, `matched` 대조, 원본 도면 그림을 더하거나 공연 이름을 바꾸는 것만으로는 멈추지 않는다. 무대 크기(`stageWidth`·`stageDepth`·`stageHeight`·`targetHeight`)를 바꿔도 멈추지 않는다. 3에서는 이 값이 계산에도 관객 위젯의 3D 화면에도 쓰이지 않기 때문이다(위 `schemaVersion` 3 참고).
-- `npm start`로 띄운 서버는 `/viewer.html`에 `Content-Security-Policy: frame-ancestors 'self'`와 `allowedOrigins`를 붙인다. 적은 사이트에서만 위젯을 iframe으로 넣을 수 있다.
 
 ### 관객용 경로
 
 - `GET /api/v1/publications/:slug`: `{"publication": …}`. 게시 책임자, 사용 횟수, 내부 ID는 빼고 준다. `evidence`에는 "사진과 일치" 대조가 있는 좌석의 촬영일·눈높이·렌즈와, 관객에게 공개하기로 한 사진의 `assetId`만 담는다.
 - `GET /api/v1/publications/:slug/assets/:assetId`: 그 게시에 공개 사진으로 들어간 파일만 준다. 다른 파일은 404다.
-- `POST /api/v1/publications/:slug/metrics` 본문: `{"kind": "view" | "compare" | "ticket_out"}`. 로그인이 필요 없으므로 게시마다 1분에 300개까지만 받는다(넘으면 429). 횟수는 서버 메모리에 모았다가 5초 안에, 그리고 `npm start` 서버를 끌 때(SIGINT·SIGTERM) 한 번에 저장한다.
+- `POST /api/v1/publications/:slug/metrics` 본문: `{"kind": "view" | "compare" | "ticket_out"}`. 로그인이 필요 없으므로 게시마다 1분에 300개까지만 받는다(넘으면 429). 없는 게시에는 404, 멈춘 게시에는 410으로 먼저 답하므로, 지어낸 주소로는 실제 게시의 한도를 채울 수 없다. 횟수는 서버 메모리에 모았다가 5초 안에 저장한다. `npm start` 서버를 끌 때(SIGINT·SIGTERM)는 진행 중인 쓰기를 기다린 뒤 남은 횟수를 저장한다.
+
+### 예매 사이트에 넣기
+
+04 게시 단계가 주는 코드는 두 줄이다. 예매 사이트는 이 두 줄을 위젯을 둘 자리에 그대로 붙인다.
+
+```html
+<div data-sightcheck-publication="게시 slug" style="max-width:460px"></div>
+<script src="https://시야체크 서버 주소/sightcheck-embed.js"></script>
+```
+
+- `public/sightcheck-embed.js`는 `data-sightcheck-publication`이 붙은 요소마다 위젯 iframe(`/viewer.html?publication=…`)을 한 번씩 만든다. 한 페이지에 위젯이 둘이거나 스크립트가 두 번 들어가도 된다. 위젯 서버 주소는 스크립트 자신의 주소에서 정하므로, 스크립트 주소를 절대 주소로 적으면 다른 서버에서 붙여도 된다.
+- iframe은 높이 312px로 시작하고, 위젯이 알려 주는 높이에 맞춰(200~1200px) 모든 화면에서 위젯과 같은 높이를 유지한다. 예전에 붙인 고정 높이 iframe 코드도 그대로 동작하지만 높이는 따라가지 않는다.
+- 04 게시 화면에는 좌석도 연결 방법이 나오지 않는다. 예매 사이트의 좌석도는 관객이 좌석을 누를 때 그 요소의 `element.sightcheck.selectSeat(좌석 이름)`을 부른다. 예매 사이트의 좌석 ID를 쓰면 `element.sightcheck.selectExternalSeat(ID)`이며, 공연의 `seatMapping`으로 좌석 이름을 찾는다.
+- 위젯이 보내는 알림은 그 요소에 `sightcheck` DOM 이벤트로 오고, 내용은 `event.detail`이다. `detail.type`은 `ready`(`seatLabels`), `seat-changed`(`seatLabel`), `compare-changed`(`a`, `b`), `selection-unavailable`(게시하지 않은 좌석), `unavailable`(게시 중지·불러오기 실패), `resize`(`height`) 중 하나다.
+- 스크립트 대신 직접 부를 수도 있다. `SightCheck.create({container, publicationId, baseUrl, onEvent})`는 `selectSeat`, `selectExternalSeat`, `destroy`, `iframe`을 돌려준다. `baseUrl`을 빼면 스크립트의 서버를 쓴다. 가상 예매 화면(`/integration.html`)이 이 방식을 쓴다.
+- 위젯과 예매 사이트는 `postMessage`로 `{namespace: "sightcheck", version: 1, type, publicationId, …}`를 주고받는다. 위젯은 `allowedOrigins`에 적은 출처와 자기 출처의 부모 창에서 온 `select-seat`만 받고, 알림도 그 출처로만 보낸다. 처음 불러오기에 실패하면 `unavailable`과 `resize`만 출처를 가리지 않고 보낸다.
+- `npm start`로 띄운 서버는 `/viewer.html`에 `Content-Security-Policy: frame-ancestors 'self'`와 `allowedOrigins`를 붙인다. 적은 사이트에서만 위젯을 넣을 수 있다.
 
 ### 원본 도면 그림
 
@@ -242,7 +258,7 @@ ID(`:id`, `:slug`, `:assetId`)는 소문자 16진수와 `-`로 된 UUID다. "운
 ### 저장소의 동작
 
 - 저장소는 데이터 폴더의 `state.json` 하나와 `assets/` 폴더의 사진·그림 파일이다.
-- 같은 데이터 폴더를 쓰는 여러 프로세스(예: 서버가 켜진 채 `npm run demo`)는 `state.lock` 파일로 차례를 지킨다. 10초 넘게 남은 잠금은 멈춘 프로세스의 것으로 보고 지운다. 15초를 기다려도 차례가 오지 않으면 503 `STORE_BUSY`다.
+- 같은 데이터 폴더를 쓰는 여러 프로세스(예: 서버가 켜진 채 `npm run demo`)는 `state.lock` 파일로 차례를 지킨다. 10초 넘게 남은 잠금은 멈춘 프로세스의 것으로 보고 지운다. 여러 프로세스가 같은 잠금을 동시에 지우지 않도록, 보조 파일 `state.lock.break`를 만든 하나만 잠금의 나이를 다시 확인한 뒤 지운다. 그래서 `state.lock.break`가 잠깐 보일 수 있다. 15초를 기다려도 차례가 오지 않으면 503 `STORE_BUSY`다.
 - 쓰기는 임시 파일에 써서 디스크에 확정(fsync)한 뒤 `state.json`과 바꾼다. 바꾸기 직전의 정상본은 `state.json.bak`으로 남긴다. 저장에 실패하면 임시 파일과 그 요청이 만든 사진 파일을 지운다.
 - `state.json`을 읽을 수 없으면 덮어쓰지 않고 모든 요청에 500 `STORE_UNREADABLE`을 답한다. 운영자가 서버 로그를 보고 `state.json.bak`으로 직접 복구한다.
 
@@ -254,11 +270,11 @@ ID(`:id`, `:slug`, `:assetId`)는 소문자 16진수와 `-`로 된 UUID다. "운
 
 ## 검증 범위
 
-`npm test`(2026-12-09 기준 68개)가 이 문서의 계약을 확인한다. 주요 파일은 다음과 같다.
+`npm test`(2026-12-09 기준 73개)가 이 문서의 계약을 확인한다. 주요 파일은 다음과 같다.
 
 - [conversion.test.js](../../tests/conversion.test.js): 도면→기존 모델 좌표·가림 일치, 회전/이동 불변, 사진만 있는 입력·높이 누락·미검토·중복 거부, 검수 상태 위조 불신, HTTP 변환/계산/오류 응답.
-- [workflow.test.js](../../tests/workflow.test.js): 저장·복제, 동시 수정 거절, 게시와 재검토, 인증·쿠키·출처 검사, 프록시 요청, 틀린 토큰 지연과 `AUTH_FAILED`, 모든 404의 `NOT_FOUND`, 범위 밖 무대 크기의 422와 `field`, 본문 크기, 오류 문장 숨김, 여러 프로세스의 잠금, 저장 실패 정리, 손상된 저장소, 사용 기록 모음과 제한, 멈춘 게시 정리.
-- [plan-image.test.js](../../tests/plan-image.test.js): 원본 도면 그림의 저장·교체·삭제, 그림과 현장 사진의 오류 코드와 `field`, 토큰 모드 인증, 게시에 들어가지 않음, 저장 실패 때 파일 정리.
+- [workflow.test.js](../../tests/workflow.test.js): 저장·복제, 동시 수정 거절, 게시와 재검토, 인증·쿠키·출처 검사, 프록시 요청, 틀린 토큰 지연과 `AUTH_FAILED`, 모든 404의 `NOT_FOUND`, 범위 밖 무대 크기의 422와 `field`, 본문 크기, 오류 문장 숨김, 여러 프로세스의 잠금과 멈춘 잠금 지우기, 저장 실패 정리, 손상된 저장소, 사용 기록 모음과 제한(없는 게시는 한도에 넣지 않음), 서버를 끌 때 진행 중인 쓰기 기다리기, 멈춘 게시 정리.
+- [plan-image.test.js](../../tests/plan-image.test.js): 원본 도면 그림의 저장·교체·삭제, 그림과 현장 사진의 오류 코드와 `field`, 글자가 아닌 촬영일 거절, 토큰 모드 인증, 게시에 들어가지 않음, 저장 실패 때 파일 정리.
 - [plan-view.test.js](../../tests/plan-view.test.js): 운영자 화면의 원본 도면 보기(맞춤·확대 단계·끌기 범위), 올리기 전 형식·크기·가로세로 확인, 그림만 바뀐 버전을 편집 충돌로 보지 않는 규칙.
 - `dev-server.test.js`, `serve.test.js`: 개발 서버의 CORS·데이터 폴더 차단, `serve.mjs`의 서버 번들 차단과 잘못된 URL 처리.
 
