@@ -40,7 +40,6 @@ npm start                          # 시야체크: http://127.0.0.1:4173/operato
 
 - 브라우저로 `http://127.0.0.1:4173/operator.html`을 열면 "가상 도입 시연 공간 / 뮤지컬 · 가상 배치"가 열립니다. 04 게시 단계의 **예매 화면 예시 열어 보기**로 예매 화면과 위젯을 봅니다.
 - 서버는 Ctrl+C로 끕니다.
-- Windows에서 빌드한 뒤 `git status`에 `public/licenses/`의 파일 다섯 개가 바뀐 것으로 나오면 `git restore -- public/licenses`로 되돌립니다(줄 끝 문자만 다릅니다).
 - 연습할 때는 `$env:SIGHTCHECK_DATA_DIR`에 임시 폴더를 적으면 저장소의 `data/`를 건드리지 않습니다.
 
 화면을 하나씩 따라가려면 [시연 순서](technical/demo-walkthrough.md)를 보세요.
@@ -117,7 +116,6 @@ Python 테스트의 설치와 명령은 [README의 실험 실행](../README.md#�
 3. 국립극장 블라인드 정답 만들기: 해오름 60칸·하늘 40칸 표기, 달오름 글자 묶음 42개 이름 붙이기와 블라인드 표본 ([실험 보고서](../experiments/seatmap-pdf/experiment-report.md)의 "현재 한계와 다음 할 일", [실험 가이드](../experiments/seatmap-pdf/experiment-guide.md))
 4. 휠체어 영역 8개: 새 블라인드 정답부터 만든 뒤 지시문 고치기 (같은 보고서의 "현재 한계와 다음 할 일")
 5. 실제 GPU와 모바일 기기에서 5,000석 프레임 시간 재기 ([검증 기록](technical/verification-log.md))
-6. Windows 빌드가 라이선스 파일을 바뀐 것으로 만들지 않게 줄 끝 문자 규칙 정하기 (`scripts/prepare-ocr.mjs` 또는 `.gitattributes`)
 
 ## 7. 넘겨받는 사람이 알아야 할 규칙
 
@@ -126,4 +124,4 @@ Python 테스트의 설치와 명령은 [README의 실험 실행](../README.md#�
 - **사전 등록한 실험 계획은 결과를 본 뒤 고치지 않습니다.** `experiments/seatmap-pdf/api-experiment-plan*.md`는 결과를 보기 전에 커밋해 고정한 것입니다. 계획과 다르게 한 점은 실험 보고서에 이유와 함께 적습니다.
 - **문서 규칙은 [문서 목차](README.md)의 "문서 작성 규칙"을 따릅니다.** 숫자의 원본은 한 곳에 두고, 날짜가 붙은 확인 결과는 검증 기록에 추가하며, README에는 변경 이력을 쓰지 않습니다.
 - **커밋 메시지**는 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) 형식으로 영어로 씁니다. 예: `fix(operator): show the whole embed code`. 제목은 접두어까지 50자 이내, 접두어 뒤는 소문자로 시작하고 마침표를 찍지 않습니다. 본문은 한 줄 72자 이내로 무엇을 왜 바꿨는지 적습니다.
-- **커밋 전에** `npm test`를 돌리고, 화면을 바꿨다면 `npm run build`와 `npm run test:ui`도 돌립니다. 빌드가 바꾼 `public/licenses/`와 `npm run test:vlm`이 다시 쓴 `experiments/vlm-spike/`의 JSON은 되돌린 뒤 커밋합니다.
+- **커밋 전에** `npm test`를 돌리고, 화면을 바꿨다면 `npm run build`와 `npm run test:ui`도 돌립니다. `npm run test:vlm`이 다시 쓴 `experiments/vlm-spike/`의 JSON은 되돌린 뒤 커밋합니다.

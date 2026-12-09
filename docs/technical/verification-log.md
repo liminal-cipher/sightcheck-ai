@@ -13,6 +13,7 @@
 새 clone 점검에서 나온 작은 문제를 고쳤습니다. 아래 숫자는 이 기록을 쓰며 Windows에서 직접 실행한 값입니다.
 
 - Vite를 8.3.1에서 8.3.3으로 올렸습니다. npm이 알리던 보안 권고(GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw, GHSA-587h-7wmj-h5pm, GHSA-9jrq-w75r-8gcw, GHSA-rq7h-c2jc-7f22, GHSA-vfpm-58rq-9qcg)는 모두 8.3.0~8.3.2에 해당하며, 8.3.3에서 `npm audit`이 "found 0 vulnerabilities"를 보였습니다. `pnpm-lock.yaml`은 pnpm 11.29로 다시 만들었고 Vite 항목만 바뀌었습니다. 8.3.3에서 Vite 기본 `server.fs.deny` 목록은 그대로라 `vite.config.js`는 고치지 않았습니다. `npm run build`, `npm test` 72개, `npm run test:ui` 통과 49 · 실패 0 · 건너뜀 0, `npm run dev`의 `/operator.html`과 `/api/v1/projects` 200을 확인했습니다. `public/licenses/vite.txt`는 Vite가 함께 묶는 패키지 목록이 바뀌어 새로 만든 내용으로 바꿨습니다.
+- 빌드 뒤 `public/licenses/`가 바뀐 것으로 나오던 문제: 저장소에는 LF로, `core.autocrlf`가 켜진 Windows 작업 폴더에는 CRLF로 들어 있는데 `scripts/prepare-ocr.mjs`가 LF로 다시 쓰면 파일 크기가 달라져 Git이 내용을 비교하지 않고 바뀐 것으로 봅니다. `.gitattributes`에 `public/licenses/*.txt text eol=lf`를 넣어 어느 환경에서나 LF로 꺼내게 했습니다. 이 규칙은 다른 파일에 영향을 주지 않습니다(`git add --renormalize .` 뒤 변경 없음). 새 clone을 `core.autocrlf` true와 false로 하나씩 만들어 설치하고 두 번씩 빌드했더니 `git status --short`가 비어 있었습니다. 규칙이 없는 이전 커밋을 true로 clone한 대조에서는 파일 다섯 개가 바뀐 것으로 나왔습니다.
 
 ## 2026-12-09 (새 clone 점검)
 

@@ -1,0 +1,4 @@
+# npm run build rewrites these license files with LF line endings
+# (scripts/prepare-ocr.mjs). Check them out with LF on every platform so a
+# build does not show them as modified where core.autocrlf is true.
+public/licenses/*.txt text eol=lf

@@ -169,8 +169,6 @@ npm start
 
 **설치 명령에 대해.** 저장소의 잠금 파일은 `pnpm-lock.yaml`입니다. pnpm을 쓸 수 있으면 `npm install` 대신 `pnpm install --frozen-lockfile`로 잠긴 버전 그대로 설치하세요. npm은 이 파일을 읽지 않으므로, `package.json`에 고정한 패키지는 같아도 그 아래 패키지의 버전이 조금 다를 수 있습니다. `--package-lock=false`는 npm이 `package-lock.json`을 새로 만들지 않게 합니다. npm 잠금 파일이 없으므로 `npm ci`는 쓸 수 없습니다. 어느 쪽으로 설치했든 나머지 명령은 `npm run …` 그대로 씁니다.
 
-**Windows에서 `git status`를 보면.** `npm run build`는 `public/licenses/`의 라이선스 파일을 다시 씁니다. Git의 `core.autocrlf`가 켜진 Windows에서는 줄 끝 문자만 달라진 파일 다섯 개가 바뀐 것으로 나옵니다. 내용은 같으므로 `git restore -- public/licenses`로 되돌리세요.
-
 ### 열어 볼 주소
 
 서버를 켠 PC에서만 열리는 주소이며 배포된 웹사이트가 아닙니다. HTML 파일을 직접 열면 모듈·OCR worker가 동작하지 않으므로 항상 서버 주소로 엽니다.
