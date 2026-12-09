@@ -138,7 +138,9 @@ function update() {
   const currentPhoto = getPhoto(state.selected);
   $('#validation-note').textContent = currentPhoto?.verified && currentPhoto.fingerprint === fingerprint()
     ? '운영자 대조 기록 · 앞사람·연출 변화 제외' : '실사진 검증 전 · 앞사람·연출 변화 제외';
-  $('#view-seat-label').textContent = state.mode === 'overview' ? '공간 전체 · 선택 좌석은 연두색' : `A · ${selected.section} ${selected.label}`;
+  // The 3D seat colors come from seatColor in scene.js, not from the 2D map's palette.
+  const overviewLabel = state.comparison == null ? '공간 전체 · 선택 좌석은 빨간색' : '공간 전체 · A 좌석은 청록색, B 좌석은 빨간색';
+  $('#view-seat-label').textContent = state.mode === 'overview' ? overviewLabel : `A · ${selected.section} ${selected.label}`;
   const comparing = state.comparison != null && state.mode === 'seat';
   $('#view-compare-label').hidden = !comparing;
   $('#compare-divider').hidden = !comparing;
