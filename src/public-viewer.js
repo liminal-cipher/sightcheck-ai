@@ -2,7 +2,7 @@ import './tokens.css';
 import './public-viewer.css';
 import {validateModel, getSeats, analyzeSightline} from './model.js';
 import {VenueViewer} from './scene.js';
-import {seatTitle, describeView, photoMeta, pickSeat, seatAfterCompare} from './widget-copy.js';
+import {seatTitle, describeView, photoMeta, pickSeat, seatAfterCompare, resultAnnouncement, sceneLabel} from './widget-copy.js';
 
 // Audience widget shown inside a booking site's seat-selection page. The
 // booking site keeps its own seat map and sends `select-seat` messages; the
@@ -44,6 +44,25 @@ const $ = id => document.getElementById(id);
 const panel = (title, message, action = '') => `<div class="view-panel"><h2>${esc(title)}</h2>${message ? `<p>${esc(message)}</p>` : ''}${action}</div>`;
 const footnote = text => `<p class="footnote">${esc(text)}</p>`;
 const MODEL_NOTE = '도면 치수로 계산한 예상 시야예요. 앞사람과 연출 변경은 반영되지 않아요.';
+const MISSING = '이 좌석은 시야 정보가 없어요.';
+const HINT = {missing: `${MISSING} 다른 좌석을 눌러 주세요.`, pair: '좌석도에서 다른 좌석을 누르면 B가 바뀌어요.', waiting: '좌석도에서 비교할 좌석을 눌러 주세요.'};
+const seatView = index => ({title: seatTitle(seats[index]), visible: analysis(index).visible, description: describeView(analysis(index))});
+const shownViews = () => comparison !== null ? [seatView(selected), seatView(comparison)] : [seatView(selected)];
+
+// The status line (role="status") is set only when its text changes, so a
+// screen reader hears each new result once; drags and photo toggles say nothing.
+let spoken = '';
+function speak(text) {
+  if (text === spoken) return;
+  spoken = text;
+  $('announcement').textContent = text;
+}
+function resultLine() {
+  if (selected === null) return '';
+  if (missingSeat) return comparing ? HINT.missing : MISSING;
+  if (comparing && comparison === null) return HINT.waiting;
+  return resultAnnouncement(shownViews());
+}
 
 // Each render replaces the buttons, which drops keyboard focus to <body>.
 // A focused action button hands focus to the same button again or, when it
@@ -60,6 +79,7 @@ function render() {
   const focused = app.contains(document.activeElement) ? document.activeElement.dataset.action : undefined;
   draw();
   if (focused && !app.contains(document.activeElement)) focusAction(focused, FOCUS_NEXT[focused]);
+  if (!stopped && !showPhoto) speak(resultLine());
 }
 
 function draw() {
@@ -84,13 +104,15 @@ function draw() {
   $('title').textContent = pair ? '시야 비교' : seatTitle(seats[selected]);
   if (showPhoto) return renderPhoto();
   viewer.setView({selected, comparison, layout: LAYOUT, mode: 'seat', eyeHeight: EYE_HEIGHT, targetId, overlay: false});
+  // The canvas is a role="img"; its name carries what the picture shows.
+  if (!viewer.unavailable) viewer.canvas.setAttribute('aria-label', sceneLabel(shownViews()));
   $('view-content').innerHTML = viewer.unavailable
     ? panel('이 브라우저에서는 3D를 볼 수 없어요', '아래 계산 결과는 그대로 볼 수 있어요.')
     : pair
       ? `<span class="divider"></span><span class="tag">A · ${esc(seatTitle(seats[selected]))}</span><span class="tag tag-b">B · ${esc(seatTitle(seats[comparison]))}</span>`
       : '<span class="tag">예상 시야</span><span class="drag-hint">드래그해서 둘러보기</span>';
   const actions = comparing
-    ? `<button type="button" class="button-outline" data-action="end-compare">비교 끝내기</button><span class="hint">${missingSeat ? '이 좌석은 시야 정보가 없어요. 다른 좌석을 눌러 주세요.' : pair ? '좌석도에서 다른 좌석을 누르면 B가 바뀌어요.' : '좌석도에서 비교할 좌석을 눌러 주세요.'}</span>`
+    ? `<button type="button" class="button-outline" data-action="end-compare">비교 끝내기</button><span class="hint">${missingSeat ? HINT.missing : pair ? HINT.pair : HINT.waiting}</span>`
     : `<button type="button" class="button-outline" data-action="compare">다른 좌석과 비교</button>${photoFor(selected) ? '<button type="button" class="button-text" data-action="photo">현장 사진 보기</button>' : ''}`;
   $('details').innerHTML = (pair ? compareResult() : singleResult()) + `<div class="actions">${actions}</div>` + footnote(MODEL_NOTE);
 }
@@ -194,6 +216,7 @@ function stop(message) {
   $('view-content').innerHTML = panel('지금은 시야를 볼 수 없어요', message, '<button type="button" class="button-outline" data-action="retry">다시 확인</button>');
   $('details').innerHTML = '';
   if (hadFocus && !app.contains(document.activeElement)) focusAction('retry');
+  speak(`지금은 시야를 볼 수 없어요. ${message}`);
   announce('unavailable');
   reportHeight();
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {hasFinalConsonant, seatTitle, describeView, formatDate, photoMeta} from '../src/widget-copy.js';
+import {hasFinalConsonant, seatTitle, describeView, formatDate, photoMeta, resultAnnouncement, sceneLabel} from '../src/widget-copy.js';
 
 test('particle choice follows the final consonant of Hangul, digits and letters', () => {
   assert.equal(hasFinalConsonant('난간'), true);
@@ -27,4 +27,13 @@ test('photo metadata reads as one short line', () => {
   assert.equal(formatDate('2026-11-20'), '2026년 11월 20일');
   assert.equal(photoMeta({capturedAt: '2026-11-20', eyeHeightM: 1.2, lens: '휴대폰 기본 렌즈'}), '2026년 11월 20일 촬영 · 눈높이 1.2m · 휴대폰 기본 렌즈');
   assert.equal(photoMeta({capturedAt: '2026-11-20', eyeHeightM: 1.2, lens: '휴대폰 기본 렌즈'}, {year: false}), '11월 20일 촬영 · 눈높이 1.2m · 휴대폰 기본 렌즈');
+});
+
+test('screen-reader line and 3D text alternative name the seats, the share seen and what blocks it', () => {
+  const a = {title: '1층 C3', visible: 82, description: '2층 난간이 무대 아래쪽을 조금 가려요.'};
+  const b = {title: '2층 D5', visible: 100, description: '가리는 구조물이 없어요.'};
+  assert.equal(resultAnnouncement([a]), '1층 C3, 82%가 보여요. 2층 난간이 무대 아래쪽을 조금 가려요.');
+  assert.equal(resultAnnouncement([a, b]), 'A · 1층 C3은 82%, B · 2층 D5는 100%가 보여요.');
+  assert.equal(sceneLabel([a]), '1층 C3 좌석에서 본 3D 예상 시야. 82%가 보여요. 2층 난간이 무대 아래쪽을 조금 가려요. 방향키로 둘러볼 수 있어요.');
+  assert.equal(sceneLabel([a, b]), '3D 예상 시야. 왼쪽은 A · 1층 C3, 오른쪽은 B · 2층 D5 좌석에서 본 모습이에요. 방향키로 둘러볼 수 있어요.');
 });

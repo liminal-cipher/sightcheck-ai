@@ -44,6 +44,20 @@ export function describeView(analysis) {
   return `${withParticle(subject, '이', '가')} ${analysis.targetName} ${withParticle(part, '을', '를')} ${amount}가려요.`;
 }
 
+// The shown seats as {title, visible, description}: one seat, or A then B.
+// resultAnnouncement() is the line a screen reader hears when the result
+// changes; sceneLabel() is the 3D view's text alternative.
+export function resultAnnouncement(views) {
+  if (views.length === 1) return `${views[0].title}, ${views[0].visible}%가 보여요. ${views[0].description}`;
+  const [a, b] = views;
+  return `A · ${withParticle(a.title, '은', '는')} ${a.visible}%, B · ${withParticle(b.title, '은', '는')} ${b.visible}%가 보여요.`;
+}
+
+export function sceneLabel(views) {
+  if (views.length === 1) return `${views[0].title} 좌석에서 본 3D 예상 시야. ${views[0].visible}%가 보여요. ${views[0].description} 방향키로 둘러볼 수 있어요.`;
+  return `3D 예상 시야. 왼쪽은 A · ${views[0].title}, 오른쪽은 B · ${views[1].title} 좌석에서 본 모습이에요. 방향키로 둘러볼 수 있어요.`;
+}
+
 // The audience widget shows the year; the operator studio leaves it out.
 export function formatDate(isoDate, {year = true} = {}) {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate || '');
