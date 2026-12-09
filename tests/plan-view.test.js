@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {fitSize,clampOffset,zoomAt,panBy,fitView,stepZoom,wheelZoom,resizeView,zoomLabel,isFitted,imageKind,planName,readPlanFile,PLAN_IMAGE_MAX_BYTES,PLAN_NAME_MAX} from '../src/plan-view.js';
+import {fitSize,clampOffset,zoomAt,panBy,fitView,stepZoom,wheelZoom,resizeView,zoomLabel,isFitted,imageKind,planName,readPlanFile,editsChanged,PLAN_IMAGE_MAX_BYTES,PLAN_NAME_MAX} from '../src/plan-view.js';
 import {PLAN_IMAGE_MAX_BYTES as SERVER_MAX} from '../server/repository.mjs';
 
 const panel={width:790,height:238},dialog={width:1288,height:630};
@@ -78,4 +78,15 @@ test('an upload payload keeps the original bytes and checks type, size and dimen
 test('the display name is cleaned and cut to the server limit, keeping the extension',()=>{
   assert.equal(planName('  도면\u0007.png '),'도면.png');assert.equal(planName(''),'원본 도면');
   const long=planName(`${'가'.repeat(200)}.webp`);assert.equal(long.length,PLAN_NAME_MAX);assert.ok(long.endsWith('.webp'));
+});
+test('only model, name or session changes count as edits; a picture-only revision does not',()=>{
+  const event={revision:4,name:'뮤지컬',sessionLabel:'',model:{stageWidth:8.7,seats:[{label:'A1'}]},planImage:null};
+  const base={model:JSON.stringify(event.model),name:'뮤지컬',session:''};
+  assert.equal(editsChanged(event,base),false);
+  assert.equal(editsChanged({...event,revision:5,planImage:{assetId:'a',name:'도면.png'}},base),false);
+  assert.equal(editsChanged({...event,revision:5,evidence:[{id:'e'}],publication:{slug:'s'}},base),false);
+  assert.equal(editsChanged({...event,model:{...event.model,stageWidth:9}},base),true);
+  assert.equal(editsChanged({...event,name:'연극'},base),true);
+  assert.equal(editsChanged({...event,sessionLabel:'1회차'},base),true);
+  assert.equal(editsChanged({...event,sessionLabel:undefined},base),false);
 });

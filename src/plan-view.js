@@ -88,6 +88,17 @@ export function resizeView(view, oldBase, oldBox, base, box) {
   return {zoom: view.zoom, offset: clampOffset({x: box.width / 2 - fx * size.width, y: box.height / 2 - fy * size.height}, size, box)};
 }
 
+// ---- revisions --------------------------------------------------------------
+
+// Whether a server version of a show changes what the operator edits (model,
+// name, session) compared with the version the draft started from. Revisions
+// that only add photos, reviews or publications, or set or remove the seat
+// plan picture, change none of these and are never edit conflicts.
+// `base` holds the draft's starting point: {model: JSON string, name, session}.
+export function editsChanged(event, base) {
+  return JSON.stringify(event.model) !== base.model || event.name !== base.name || (event.sessionLabel || '') !== base.session;
+}
+
 // ---- upload payload ---------------------------------------------------------
 
 // The picture type from its first bytes (the file name and its type can lie).
@@ -230,8 +241,12 @@ export function createPlanView(container, {src = null, alt = '원본 도면', ma
     candidate.alt = label;
     candidate.draggable = false;
     candidate.decoding = 'async';
-    candidate.src = next;
-    candidate.decode().then(() => {
+    // A promise stands for a URL still being fetched (e.g. a blob: URL shared by two views).
+    Promise.resolve(next).then(url => {
+      if (mine !== token) return;
+      candidate.src = url;
+      return candidate.decode();
+    }).then(() => {
       if (mine !== token) return;
       clearTimeout(loadingTimer);
       image = candidate; natural = {width: candidate.naturalWidth, height: candidate.naturalHeight};
