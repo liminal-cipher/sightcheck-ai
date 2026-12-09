@@ -71,7 +71,7 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
         if(req.method!=='POST') throw new ServiceError('허용하지 않는 요청입니다.',405);
         if(!adminToken) {if(!local) throw new ServiceError('로컬 모드는 이 PC에서만 사용할 수 있습니다.',403);send(200,{authenticated:true});return true;}
         const input=await body(req,SMALL_BODY);
-        if(typeof input.token!=='string'||!equal(input.token,adminToken)) {await rejectToken();throw new ServiceError('운영자 접근 키가 올바르지 않습니다.',401);}
+        if(typeof input.token!=='string'||!equal(input.token,adminToken)) {await rejectToken();throw new ServiceError('운영자 접근 키가 올바르지 않습니다.',401,'AUTH_FAILED');}
         for(const [id,expiry] of sessions)if(expiry<Date.now())sessions.delete(id);
         const id=randomBytes(32).toString('hex');sessions.set(id,Date.now()+8*3600000);
         // Token mode is only for use behind HTTPS, so the session cookie is always Secure.
@@ -106,7 +106,7 @@ export function createApiHandler({repository=new Repository(process.env.SIGHTCHE
       }
       match=pathname.match(/^\/api\/v1\/assets\/([a-f0-9-]+)$/);
       if(match&&req.method==='GET') {const asset=await repository.asset(match[1]),data=await readAsset(asset);res.writeHead(200,{'Content-Type':asset.mime,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);return true;}
-      throw new ServiceError('API를 찾을 수 없습니다.',404);
+      throw new ServiceError('API를 찾을 수 없습니다.',404,'NOT_FOUND');
     } catch(error) {
       // Only the project's own errors carry text meant for users; anything else may hold paths or internals.
       if(error instanceof ServiceError||error instanceof InputError) {send(error.status||422,{error:error.message,code:error.code||'INVALID_INPUT',field:error.field||undefined});return true;}

@@ -142,7 +142,7 @@ export class Repository {
     const project=this.project(s,projectId);
     if(project.events.length>=100) fail('공간당 공연 한도는 100개입니다.');
     const source=input.cloneEventId?project.events.find(e=>e.id===input.cloneEventId):null;
-    if(input.cloneEventId && !source) fail('복제할 공연을 찾을 수 없습니다.',404);
+    if(input.cloneEventId && !source) fail('복제할 공연을 찾을 수 없습니다.',404,'NOT_FOUND');
     const model=structuredClone(source?.model || project.baseModel);
     const event={id:randomUUID(),projectId,name:text(input.name,'공연 이름',80),revision:1,model,sessionLabel:'적용 회차 미지정',seatMapping:structuredClone(source?.seatMapping || []),evidence:[],reviews:[],publication:null,createdAt:now(),updatedAt:now()};
     project.events.push(event);project.updatedAt=now();return {event};
@@ -282,8 +282,8 @@ export class Repository {
     return {publication:publicData};
   });}
   asset(id,slug) {return this.inspect(s=> {
-    if(slug) {const p=this.livePublication(s,slug);if(!p.evidence.some(e=>e.assetId===id)) fail('공개 승인된 사진이 아닙니다.',404);}
-    const asset=s.assets.find(a=>a.id===id);if(!asset) fail('사진을 찾을 수 없습니다.',404);
+    if(slug) {const p=this.livePublication(s,slug);if(!p.evidence.some(e=>e.assetId===id)) fail('공개 승인된 사진이 아닙니다.',404,'NOT_FOUND');}
+    const asset=s.assets.find(a=>a.id===id);if(!asset) fail('사진을 찾을 수 없습니다.',404,'NOT_FOUND');
     return {...asset,path:path.join(this.directory,'assets',asset.filename)};
   });}
   async metric(slug,input) {

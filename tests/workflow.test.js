@@ -152,6 +152,23 @@ test('wrong tokens are slowed down but never lock out the operator',async()=>{
     assert.deepEqual((await Promise.all(waiting)).map(r=>r.status),Array(10).fill(401));
   }finally{await quick.close();await slow.close();}
 });
+test('every 404 answers NOT_FOUND; a wrong login token answers AUTH_FAILED',async()=>{
+  const {repository,project,event}=await fixture(),token='test-only-key-with-more-than-24-characters';
+  const local=await listen(createApiHandler({repository})),guarded=await listen(createApiHandler({repository,adminToken:token,failureDelayMs:20}));
+  const missing='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',json=body=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  try {
+    const saved=(await repository.updateEvent(event.id,{expectedRevision:1,sessionLabel:'404 검증 회차'})).event;
+    const {publication}=await repository.publish(event.id,demoInput(saved));
+    for(const [route,options] of [['/api/v1/no-such-route'],[`/api/v1/projects/${missing}`],[`/api/v1/events/${missing}/stats`],[`/api/v1/assets/${missing}`],
+      [`/api/v1/publications/${missing}`],[`/api/v1/publications/${publication.slug}/assets/${missing}`],[`/api/v1/projects/${project.id}/events`,json({name:'복제 공연',cloneEventId:missing})]]) {
+      const response=await fetch(`${local.base}${route}`,options),data=await response.json();
+      assert.equal(response.status,404,route);assert.equal(data.code,'NOT_FOUND',route);assert.equal(typeof data.error,'string');
+    }
+    const login=await fetch(`${guarded.base}/api/v1/auth`,json({token:'wrong-token'})),data=await login.json();
+    assert.equal(login.status,401);assert.equal(data.code,'AUTH_FAILED');assert.match(data.error,/접근 키/);
+    assert.equal((await (await fetch(`${guarded.base}/api/v1/projects`)).json()).code,'AUTH_REQUIRED');
+  }finally{await local.close();await guarded.close();}
+});
 test('login and metrics accept only small bodies; model routes keep the 3MB limit',async()=>{
   const {repository}=await fixture(),token='test-only-key-with-more-than-24-characters';
   const local=await listen(createApiHandler({repository})),guarded=await listen(createApiHandler({repository,adminToken:token,failureDelayMs:20}));
