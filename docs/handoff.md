@@ -123,7 +123,7 @@ Python 테스트의 설치와 명령은 [README의 실험 실행](../README.md#�
 위에서부터 먼저 하면 좋은 순서입니다.
 
 1. 사람이 화면을 보고 검토하기. 실제 휴대폰, iOS Safari, Firefox, 화면 낭독기로 관객 위젯을 확인하고, 위 차이를 디자인 파일에 반영합니다 ([시연 순서](technical/demo-walkthrough.md), [문서 목차](README.md)의 Figma 링크)
-2. 저장소 라이선스를 팀과 정하기. `LICENSE` 파일이 없습니다. 코드를 팀이 함께 썼으므로 한 사람이 아니라 팀 전체가 정합니다
+2. 저장소 라이선스를 팀과 정하기. `LICENSE` 파일이 없습니다. 코드를 팀이 함께 썼으므로 팀 전체가 정합니다
 3. 무대 크기 칸을 계산과 3D에 반영하거나 화면에서 빼기 (`src/operator.js`, `src/model.js`, `src/scene.js`의 `rebuildVenue`)
 4. 국립극장 블라인드 정답 만들기: 해오름 60칸·하늘 40칸 표기, 달오름 글자 묶음 42개 이름 붙이기와 블라인드 표본 ([실험 보고서](../experiments/seatmap-pdf/experiment-report.md#현재-한계와-다음-할-일), [실험 가이드](../experiments/seatmap-pdf/experiment-guide.md))
 5. 휠체어 영역 8개: 새 블라인드 정답부터 만든 뒤 지시문 고치기 (같은 보고서의 "현재 한계와 다음 할 일")
