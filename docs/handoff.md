@@ -91,7 +91,6 @@ Python 테스트의 설치와 명령은 [README의 실험 실행](../README.md#�
 - 5,000석 모델을 실제 GPU나 모바일 기기에서 잰 적이 없습니다. 기록에는 draw call 수와 소프트웨어 렌더링에서 잰 프레임 시간만 있습니다.
 - 현장 사진과 원본 도면 그림은 서버 PC의 데이터 폴더(`data/assets/`)에, 나머지는 `data/state.json` 하나에 있습니다. 마지막 정상본(`state.json.bak`) 말고는 백업이 없고, 서버 여러 대로 나눠 운영하는 구조도 아닙니다.
 - 토큰 모드를 HTTPS 프록시 뒤에서 운영해 본 적은 없습니다.
-- 설치된 Vite 8.3.1에는 개발 서버(`npm run dev`) 관련 보안 권고가 있어 `npm install`이 "1 high severity vulnerability"를 알립니다. 8.4.2 이상으로 올려야 합니다.
 - 저장소 자체의 라이선스 파일이 없습니다. 쓴 오픈소스의 라이선스는 `public/licenses/`에 있습니다. 실험에 쓰는 PyMuPDF는 AGPL이라 상용 제품에 넣기 전에 검토가 필요합니다.
 
 디자인 파일(Figma)과 다른 점(구현은 맞게 동작하지만 디자인 파일에 반영하지 않았습니다):
@@ -113,13 +112,12 @@ Python 테스트의 설치와 명령은 [README의 실험 실행](../README.md#�
 
 위에서부터 먼저 하면 좋은 순서입니다.
 
-1. Vite를 8.4.2 이상으로 올리고 `npm test`·`npm run test:ui`를 다시 돌리기 (`package.json`, `pnpm-lock.yaml`)
-2. 사람이 화면을 보고 검토하고, 위 차이를 디자인 파일에 반영하기 ([시연 순서](technical/demo-walkthrough.md), [문서 목차](README.md)의 Figma 링크)
-3. 무대 크기 칸을 계산과 3D에 반영하거나 화면에서 빼기 (`src/operator.js`, `src/model.js`, `src/scene.js`의 `rebuildVenue`)
-4. 국립극장 블라인드 정답 만들기: 해오름 60칸·하늘 40칸 표기, 달오름 글자 묶음 42개 이름 붙이기와 블라인드 표본 ([실험 보고서](../experiments/seatmap-pdf/experiment-report.md)의 "현재 한계와 다음 할 일", [실험 가이드](../experiments/seatmap-pdf/experiment-guide.md))
-5. 휠체어 영역 8개: 새 블라인드 정답부터 만든 뒤 지시문 고치기 (같은 보고서의 "현재 한계와 다음 할 일")
-6. 실제 GPU와 모바일 기기에서 5,000석 프레임 시간 재기 ([검증 기록](technical/verification-log.md))
-7. Windows 빌드가 라이선스 파일을 바뀐 것으로 만들지 않게 줄 끝 문자 규칙 정하기 (`scripts/prepare-ocr.mjs` 또는 `.gitattributes`)
+1. 사람이 화면을 보고 검토하고, 위 차이를 디자인 파일에 반영하기 ([시연 순서](technical/demo-walkthrough.md), [문서 목차](README.md)의 Figma 링크)
+2. 무대 크기 칸을 계산과 3D에 반영하거나 화면에서 빼기 (`src/operator.js`, `src/model.js`, `src/scene.js`의 `rebuildVenue`)
+3. 국립극장 블라인드 정답 만들기: 해오름 60칸·하늘 40칸 표기, 달오름 글자 묶음 42개 이름 붙이기와 블라인드 표본 ([실험 보고서](../experiments/seatmap-pdf/experiment-report.md)의 "현재 한계와 다음 할 일", [실험 가이드](../experiments/seatmap-pdf/experiment-guide.md))
+4. 휠체어 영역 8개: 새 블라인드 정답부터 만든 뒤 지시문 고치기 (같은 보고서의 "현재 한계와 다음 할 일")
+5. 실제 GPU와 모바일 기기에서 5,000석 프레임 시간 재기 ([검증 기록](technical/verification-log.md))
+6. Windows 빌드가 라이선스 파일을 바뀐 것으로 만들지 않게 줄 끝 문자 규칙 정하기 (`scripts/prepare-ocr.mjs` 또는 `.gitattributes`)
 
 ## 7. 넘겨받는 사람이 알아야 할 규칙
 

@@ -8,6 +8,12 @@
 
 각 기록은 그 날짜의 코드에 대한 것이며 이후 변경으로 달라졌을 수 있습니다. 2026-10-06 이전 기록은 당시 README에 있던 문장을 옮긴 것입니다. 모든 기록은 합성 입력과 가상 공간의 검사이며 실제 공연장 시야 정확도 검증이 아닙니다.
 
+## 2026-12-09 (인수인계 전 정리)
+
+새 clone 점검에서 나온 작은 문제를 고쳤습니다. 아래 숫자는 이 기록을 쓰며 Windows에서 직접 실행한 값입니다.
+
+- Vite를 8.3.1에서 8.3.3으로 올렸습니다. npm이 알리던 보안 권고(GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw, GHSA-587h-7wmj-h5pm, GHSA-9jrq-w75r-8gcw, GHSA-rq7h-c2jc-7f22, GHSA-vfpm-58rq-9qcg)는 모두 8.3.0~8.3.2에 해당하며, 8.3.3에서 `npm audit`이 "found 0 vulnerabilities"를 보였습니다. `pnpm-lock.yaml`은 pnpm 11.29로 다시 만들었고 Vite 항목만 바뀌었습니다. 8.3.3에서 Vite 기본 `server.fs.deny` 목록은 그대로라 `vite.config.js`는 고치지 않았습니다. `npm run build`, `npm test` 72개, `npm run test:ui` 통과 49 · 실패 0 · 건너뜀 0, `npm run dev`의 `/operator.html`과 `/api/v1/projects` 200을 확인했습니다. `public/licenses/vite.txt`는 Vite가 함께 묶는 패키지 목록이 바뀌어 새로 만든 내용으로 바꿨습니다.
+
 ## 2026-12-09 (새 clone 점검)
 
 `main`(`d0548c7`)을 새로 clone한 폴더에서 README의 실행 방법을 처음 보는 사람처럼 Windows PowerShell로 따라 했습니다. Node 24.20, npm 11.19, Python 3.13이었고, 아래 숫자는 모두 직접 실행한 값입니다.

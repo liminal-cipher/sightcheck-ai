@@ -162,7 +162,7 @@ npm start
 
 | 명령 | 하는 일과 화면에 나오는 것 |
 | --- | --- |
-| `npm install --package-lock=false` | 의존성을 `node_modules/`에 설치합니다. npm 11에서는 `tesseract.js` 설치 스크립트 경고와 "1 high severity vulnerability" 알림이 나올 수 있습니다. 설치는 끝난 것이며, 이 알림은 개발 서버(`npm run dev`)에 쓰는 Vite에 관한 것입니다. |
+| `npm install --package-lock=false` | 의존성을 `node_modules/`에 설치합니다. npm 11에서는 `tesseract.js` 설치 스크립트 경고가 나올 수 있습니다. 경고가 나와도 설치는 끝난 것입니다. |
 | `npm run build` | OCR 파일(`public/ocr/`)과 앱·서버 번들(`dist/`)을 만듭니다. "Some chunks are larger than 500 kB" 경고는 실패가 아닙니다. |
 | `npm run demo` | 서버 저장소(`data/`)에 "가상 도입 시연 공간" 공연장과 가상 공연 세 개(뮤지컬·영화관·경기장)를 만들고, 뮤지컬 하나만 사진 대조 없는 시연 방식으로 게시합니다. 같은 이름의 공연장이 이미 있으면 "이미 있습니다"라고 알리고 아무것도 바꾸지 않습니다. 빌드한 뒤에 실행합니다. |
 | `npm start` | 서버를 켭니다. `시야체크: http://127.0.0.1:4173/operator.html`이 나오면 그 주소를 브라우저로 엽니다. 끌 때는 이 창에서 Ctrl+C를 누릅니다. |
