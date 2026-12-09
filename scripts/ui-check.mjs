@@ -24,6 +24,7 @@ const GROUPS = [
   ['widget', '관객 위젯 (예매 화면 예시 /integration.html)'],
   ['no-webgl', 'WebGL이 없는 브라우저의 위젯'],
   ['phone', '휴대폰 360×800 (터치, 배율 3)의 예매 화면 예시와 위젯'],
+  ['embed', '삽입 스크립트: 위젯 두 개, 다른 출처'],
   ['operator-1280', '운영 스튜디오 1280×720'],
   ['operator-1440', '운영 스튜디오 1440×900'],
   // Last: it stops the demo publication.
@@ -587,6 +588,88 @@ async function phoneChecks(t) {
   });
 }
 
+// ---- embed script ----------------------------------------------------------------
+// Two widgets on one page, and what a page or frame from another origin can do.
+async function embedChecks(t) {
+  const { slug, publication } = await livePublication(t.api);
+  const labels = publication.model.seats.map(s => s.label);
+  const [first, second] = await Promise.all([expectedSeat(publication, labels[0]), expectedSeat(publication, labels.at(-1))]);
+  const page = await t.newPage();
+  await page.setViewport(1280, 720);
+  const SECOND = '#second-widget iframe';
+
+  await t.step('embed.two', '한 페이지에 위젯 두 개: 각자 고른 좌석과 높이를 따로 유지', page, async () => {
+    await page.goto(`${t.base}/integration.html?publication=${slug}`);
+    await page.waitFor('예매 좌석도가 나와야 해요', () => document.querySelectorAll('#seats .seat').length > 0);
+    await page.call(slug => {
+      const box = document.createElement('div'); box.id = 'second-widget'; document.querySelector('.right-column').append(box);
+      window.uiCheckSecond = { events: [] };
+      window.uiCheckSecond.widget = window.SightCheck.create({ container: box, publicationId: slug, onEvent: event => window.uiCheckSecond.events.push(event.type) });
+    }, slug);
+    await page.click(`#seats .seat[data-label="${attr(first.label)}"]`, { what: `예매 좌석 ${first.label}` });
+    await page.waitFor('두 번째 위젯이 준비돼야 해요', () => window.uiCheckSecond.events.includes('ready') || window.uiCheckSecond.events.join(','));
+    await page.call(label => window.uiCheckSecond.widget.selectSeat(label), second.label);
+    await expectState(page, '첫 위젯', widgetSnapshot, { title: first.title, score: first.score, frameHeight: heightSynced }, [FRAME]);
+    await expectState(page, '두 번째 위젯', widgetSnapshot, { title: second.title, score: second.score, frameHeight: heightSynced }, [SECOND]);
+    const events = await page.call(() => window.uiCheckSecond.events);
+    if (events.filter(type => type === 'seat-changed').length !== 1) throw new Error(`두 번째 위젯이 받은 이벤트: ${events.join(', ')}`);
+  });
+
+  await t.step('embed.foreign-frame', '다른 출처의 프레임: 위젯을 움직이거나 위젯 메시지를 받지 못하고, 가짜 메시지는 무시됨', page, async () => {
+    // A sandboxed frame has an opaque origin ("null"): it stands for any other
+    // site's script on the booking page. It sends the widget a seat, sends
+    // the booking page a fake height and A/B marks, and counts what it hears.
+    await page.call(slug => {
+      window.uiCheckForeign = null;
+      addEventListener('message', event => { if (event.data?.uiCheck) window.uiCheckForeign = event.data; });
+      const script = `let heard = 0; addEventListener('message', e => { if (e.source !== window && e.data && e.data.namespace === 'sightcheck') heard++; });
+        const fake = { namespace: 'sightcheck', version: 1, publicationId: ${JSON.stringify(slug)} };
+        for (let i = 0; i < parent.frames.length; i++) { if (parent.frames[i] !== window) parent.frames[i].postMessage({ ...fake, type: 'select-seat', seatLabel: 'UI-CHECK-FOREIGN' }, '*'); }
+        parent.postMessage({ ...fake, type: 'resize', height: 999 }, '*');
+        parent.postMessage({ ...fake, type: 'compare-changed', a: 'UI-CHECK-A', b: 'UI-CHECK-B' }, '*');
+        setTimeout(() => parent.postMessage({ uiCheck: true, heard, origin: origin }, '*'), 1500);`;
+      const frame = document.createElement('iframe');
+      frame.sandbox = 'allow-scripts'; frame.srcdoc = `<script>${script}<\/script>`; frame.style.cssText = 'width:10px;height:10px;border:0';
+      document.body.append(frame);
+    }, slug);
+    // Meanwhile the booking page changes seats, so the widgets do send messages.
+    await page.click(`#seats .seat[data-label="${attr(second.label)}"]`, { what: `예매 좌석 ${second.label}` });
+    const report = await page.waitFor('다른 출처 프레임의 보고를 기다려요', () => window.uiCheckForeign || '보고 없음');
+    if (report.origin !== 'null') throw new Error(`시험 프레임의 출처가 ${report.origin}예요 (기대 null).`);
+    if (report.heard) throw new Error(`다른 출처 프레임이 위젯 메시지 ${report.heard}개를 받았어요.`);
+    await expectState(page, '첫 위젯은 예매 좌석도를 따름', widgetSnapshot, { title: second.title, panel: isNull, marks: [], frameHeight: heightSynced }, [FRAME]);
+    await expectState(page, '두 번째 위젯은 그대로', widgetSnapshot, { title: second.title, panel: isNull, frameHeight: heightSynced }, [SECOND]);
+    const events = await page.call(() => window.uiCheckSecond.events);
+    if (events.some(type => type === 'selection-unavailable' || type === 'compare-changed')) throw new Error(`가짜 메시지가 두 번째 위젯 이벤트로 넘어왔어요: ${events.join(', ')}`);
+  });
+
+  await t.step('embed.foreign-host', '허용하지 않은 사이트(localhost)는 위젯을 넣지 못하고, allowedOrigins에 넣으면 됨', page, async () => {
+    const foreign = t.base.replace('127.0.0.1', 'localhost');
+    const tryEmbed = async publicationId => {
+      await page.goto(`${foreign}/integration.html`);
+      return page.call((base, publicationId) => new Promise(resolve => {
+        const box = document.createElement('div'); document.body.append(box);
+        const seen = [];
+        // Done at "ready", or after 2.5 s without it.
+        window.SightCheck.create({ container: box, publicationId, baseUrl: base, onEvent: event => { seen.push(event.type); if (event.type === 'ready') resolve(seen); } });
+        setTimeout(() => resolve(seen), 2500);
+      }), t.base, publicationId);
+    };
+    // Chrome reports the refused frame as a console error and a failed request.
+    page.allowConsole(/frame-ancestors|Refused to (frame|display)/);
+    page.allowRequest(new RegExp(`/viewer\\.html\\?publication=${slug}$`), 0);
+    const refused = await tryEmbed(slug);
+    if (refused.length) throw new Error(`허용하지 않은 사이트에서 위젯이 열렸어요: ${refused.join(', ')}`);
+    const { event } = await livePublication(t.api);
+    const publish = allowedOrigins => t.api(`/events/${event.id}/publish`, { method: 'POST', body: { expectedRevision: event.revision, mode: 'demo', seatLabels: event.model.seats.map(s => s.label), rightsConfirmed: true, reviewer: 'UI 점검', allowedOrigins } });
+    const allowed = (await publish([foreign])).event;
+    const opened = await tryEmbed(allowed.publication.slug);
+    if (!opened.includes('ready')) throw new Error(`allowedOrigins에 넣은 사이트에서 위젯이 준비되지 않았어요: ${opened.join(', ') || '이벤트 없음'}`);
+    // Back to no allowed sites for the groups after this one.
+    await t.api(`/events/${allowed.id}/publish`, { method: 'POST', body: { expectedRevision: allowed.revision, mode: 'demo', seatLabels: allowed.model.seats.map(s => s.label), rightsConfirmed: true, reviewer: 'UI 점검', allowedOrigins: [] } });
+  });
+}
+
 async function operatorChecks(t, width, height) {
   const name = `operator-${width}`;
   const page = await t.newPage();
@@ -1009,7 +1092,7 @@ async function errorChecks(t) {
 }
 
 const RUNNERS = {
-  widget: widgetChecks, 'no-webgl': noWebglChecks, phone: phoneChecks, errors: errorChecks,
+  widget: widgetChecks, 'no-webgl': noWebglChecks, phone: phoneChecks, embed: embedChecks, errors: errorChecks,
   'operator-1280': t => operatorChecks(t, 1280, 720), 'operator-1440': t => operatorChecks(t, 1440, 900),
 };
 
