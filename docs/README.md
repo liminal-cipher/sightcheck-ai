@@ -8,8 +8,8 @@
 
 | 문서 | 내용 | 기준 |
 | --- | --- | --- |
-| [입력 자료와 변환 API](technical/input-conversion-api.md) | 변환에 필요한 입력, API 계약, 오류 응답 | 2026-10-26 코드와 대조 |
-| [시연 순서](technical/demo-walkthrough.md) | 운영자 게시 절차, 예매 화면 속 관객 위젯, 3분 시연 | 화면은 2026-12-05 코드 기준, 표본 수치는 2026-10-01 확인 |
+| [입력 자료와 HTTP API](technical/input-conversion-api.md) | 변환에 필요한 입력, 전체 API 경로와 인증, 오류 코드, 저장소 동작 | 2026-12-09 코드와 대조 |
+| [시연 순서](technical/demo-walkthrough.md) | 운영자 게시 절차, 예매 화면 속 관객 위젯, 3분 시연 | 화면은 2026-12-09 코드 기준, 표본 수치는 2026-10-01 확인 |
 | [검증 기록](technical/verification-log.md) | 날짜별 테스트·빌드·화면 확인 기록 | 새 기록을 계속 추가 |
 | [좌석 배치도 판독 실험 보고서](../experiments/seatmap-pdf/experiment-report.md) | 실험 과정, 결과, 한계 | 진행 중 |
 | [좌석 배치도 판독 실험 가이드](../experiments/seatmap-pdf/experiment-guide.md) | 실험 명령과 도구 동작(영문) | 진행 중 |
