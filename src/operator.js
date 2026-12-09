@@ -449,16 +449,17 @@ function publishPanel() {
 function publishedPanel(publication) {
   const query = `publication=${pathId(publication.slug)}`;
   const viewerUrl = publicUrl(publication.viewerUrl, `/viewer.html?${query}`);
-  const embedUrl = publicUrl(publication.embedUrl, `/viewer.html?${query}`);
   const integrationUrl = new URL(`/integration.html?${query}`, location.origin).href;
-  // 567 px is the widget's tallest state (two seats compared); a plain
-  // iframe does not resize itself, so a lower height scrolls inside.
-  const iframe = `<iframe src="${embedUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" title="좌석 시야 미리보기" width="460" height="567" style="border:0" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+  // The embed script turns the element into the widget's iframe and sizes it
+  // from the widget's `resize` messages, so no fixed height can be too short
+  // (a phone needs more than a desktop). The booking page's seat map calls
+  // `element.sightcheck.selectSeat(label)`. Older pasted iframes still work.
+  const embedCode = `<div data-sightcheck-publication="${escape(publication.slug)}" style="max-width:460px"></div>\n<script src="${escape(new URL('/sightcheck-embed.js', location.origin).href)}"></script>`;
   const stats = state.stats.get(state.event.id) || state.event.stats || {};
   return `<div class="panel"><div class="panel-body"><h2 class="panel-title">게시했어요</h2>
     <p class="muted small">${escape(shortDate(publication.publishedAt))} 게시 · ${publication.mode === 'demo' ? '검수 전 시연' : '사진 확인 마친 좌석'}</p>
     <div class="field">${label('관객용 링크')}<div class="copy-row"><input class="input" id="viewer-url" readonly value="${escape(viewerUrl)}" aria-label="관객용 링크">${button('복사', 'copy-viewer', 'outline compact')}</div></div>
-    <div class="field code-field">${label('예매 사이트에 넣을 코드')}<textarea class="input code" id="embed-code" readonly rows="${Math.max(3, Math.ceil(iframe.length / 40))}" aria-label="예매 사이트에 넣을 코드">${escape(iframe)}</textarea><div>${button('코드 복사', 'copy-embed', 'outline compact')}</div></div>
+    <div class="field code-field">${label('예매 사이트에 넣을 코드')}<textarea class="input code" id="embed-code" readonly rows="${Math.max(3, Math.ceil(embedCode.length / 40))}" aria-label="예매 사이트에 넣을 코드">${escape(embedCode)}</textarea><div>${button('코드 복사', 'copy-embed', 'outline compact')}</div></div>
     <hr class="rule">
     <a class="link" href="${escape(viewerUrl)}" target="_blank" rel="noopener">관객 화면 열어 보기 ↗</a>
     <a class="link" href="${escape(integrationUrl)}" target="_blank" rel="noopener">예매 화면 예시 열어 보기 ↗</a>
